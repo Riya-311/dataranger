@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Daily patrol as a Kestra flow** (#233, PR #<pr>, contributed by @Riya-311). `examples/kestra/flow.yaml` runs `dataranger==0.9.5` in Docker on a daily schedule and fails the flow run when an incident needs a person (exit code 2).
+
+## 0.9.5 (2026-12-21)
 ## 0.9.5 (2026-12-21)
 
 Three more places DataRanger can read from: MySQL and MariaDB, SQLite files and Excel workbooks. The dashboard explains two-step fixes and repeated results, and a clean patrol now closes its PagerDuty alert. All 13 changes below came from outside contributors.

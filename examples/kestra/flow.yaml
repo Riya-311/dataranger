@@ -1,0 +1,33 @@
+id: dataranger-patrol
+namespace: dataranger.examples
+
+tasks:
+  - id: clone-repo
+    type: io.kestra.plugin.git.Clone
+    url: https://github.com/akshaysharma1088/dataranger.git
+    branch: main
+
+  - id: patrol
+    type: io.kestra.plugin.scripts.shell.Commands
+    runner: DOCKER
+    docker:
+      image: python:3.12-slim
+    commands:
+      - |
+        set -euo pipefail
+        python -m pip install --no-cache-dir dataranger==0.9.5 duckdb
+        python examples/scheduled/make_demo_db.py /tmp/dataranger-demo.duckdb
+        dataranger patrol \
+          --db /tmp/dataranger-demo.duckdb \
+          --table transactions \
+          --ref-table customers \
+          --manifest-table control_totals \
+          --category category \
+          --out "patrol-report/{{ execution.startDate | date('yyyy-MM-dd') }}" \
+          --json \
+          --fail-on-escalate
+
+triggers:
+  - id: daily-schedule
+    type: io.kestra.plugin.core.trigger.Schedule
+    cron: "17 6 * * *"

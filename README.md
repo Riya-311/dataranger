@@ -348,8 +348,7 @@ safe to apply without waking anyone up.
 
 DataRanger reads from Snowflake, Postgres, MySQL and MariaDB, SQLite, dbt models, DuckDB and files, and runs from the command line, a GitHub Action or an AI agent. Whatever the source, a patrol is three `SELECT` statements: nothing is written back.
 
-To run it on a schedule, see the [GitHub Actions example](examples/scheduled/README.md) and the [Airflow DAG example](examples/airflow/README.md).
-
+To run it on a schedule, see the [GitHub Actions example](examples/scheduled/README.md), the [Airflow DAG example](examples/airflow/README.md) and the [Kestra flow example](examples/kestra/README.md).
 
 <details>
 <summary><b>Snowflake</b> &nbsp;·&nbsp; read-only, three SELECT statements</summary>
