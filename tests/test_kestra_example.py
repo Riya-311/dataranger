@@ -18,10 +18,18 @@ FLOW_PATH = ROOT / "examples" / "kestra" / "flow.yaml"
 def _load_flow() -> dict:
     return yaml.safe_load(FLOW_PATH.read_text(encoding="utf-8"))
 
+def _find_task(tasks: list, task_id: str):
+    """Find a task by id, looking inside tasks nested in a WorkingDirectory."""
+    for task in tasks:
+        if task.get("id") == task_id:
+            return task
+        found = _find_task(task.get("tasks", []), task_id)
+        if found:
+            return found
+    return None
 
 def _extract_patrol_command(flow: dict) -> list[str]:
-    tasks = flow.get("tasks", [])
-    patrol_task = next((t for t in tasks if t.get("id") == "patrol"), None)
+    patrol_task = _find_task(flow.get("tasks", []), "patrol")
     assert patrol_task is not None, "Expected a 'patrol' task in flow.yaml"
 
     script = "\n".join(patrol_task.get("commands", []))
