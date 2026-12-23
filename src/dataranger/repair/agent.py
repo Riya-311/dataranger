@@ -100,7 +100,10 @@ class Monitors:
     def quiet(self, part: pd.DataFrame, d) -> bool:
         if part.empty or part["txn_id"].duplicated().any() or not part["customer_id"].isin(self.cust).all():
             return False
-        med, mad = self.vol[pd.Timestamp(d).isoweekday()]
+        usual = self.vol.get(pd.Timestamp(d).isoweekday())
+        if usual is None:  # no history for this weekday, so the volume cannot be confirmed
+            return False
+        med, mad = usual
         if abs(np.log(len(part)) - med) / mad >= self.z_volume:
             return False
         for ch, g in part.dropna(subset=["channel"]).groupby("channel"):
@@ -118,7 +121,7 @@ class Monitors:
 def context(part: pd.DataFrame, d, fs: list[Finding], manifest: pd.DataFrame, mon: "Monitors", reload_ok: bool) -> dict:
     """What an operator (or an LLM) sees about one incident: the alerts and the numbers behind them."""
     m = manifest[manifest["txn_date"] == d].set_index("channel")
-    med, _ = mon.vol[pd.Timestamp(d).isoweekday()]
+    usual = mon.vol.get(pd.Timestamp(d).isoweekday())  # None when the file has no history for this weekday
     ch = {}
     for c in sorted(set(m.index) - {"*"} | set(part["channel"].dropna())):
         g = part[part["channel"] == c]
@@ -128,7 +131,7 @@ def context(part: pd.DataFrame, d, fs: list[Finding], manifest: pd.DataFrame, mo
                  "median_amount": round(float(g["amount"].median()), 2) if len(g) else None,
                  "usual_median_amount": round(float(mon.med.get(c, float("nan"))), 2)}
     return {"date": pd.Timestamp(d).date().isoformat(), "weekday": pd.Timestamp(d).day_name(),
-            "rows": int(len(part)), "typical_rows_for_weekday": int(round(float(np.exp(med)))),
+            "rows": int(len(part)), "typical_rows_for_weekday": int(round(float(np.exp(usual[0])))) if usual else None,
             "source_rows": int(m.at["*", "n"]) if "*" in m.index else None,
             "duplicate_keys": int(part["txn_id"].duplicated().sum()),
             "duplicate_business_rows": int(part.duplicated(subset=["customer_id", "amount", "category", "channel"]).sum()),

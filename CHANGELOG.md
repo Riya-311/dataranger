@@ -2,9 +2,43 @@
 
 ## Unreleased
 
-- **Daily patrol as a Kestra flow** (#233, PR #<pr>, contributed by @Riya-311). `examples/kestra/flow.yaml` runs `dataranger==0.9.5` in Docker on a daily schedule and fails the flow run when an incident needs a person (exit code 2).
+- **Read Oracle directly with `patrol --oracle`.** Install with `pip install "dataranger[oracle]"` (python-oracledb Thin mode, no Oracle Client). The URL comes from `DATARANGER_ORACLE_URL`, and the three reads run in one read-only transaction. See `docs/oracle.md`.
+- **A short day is no longer passed because its control totals are short too.** A day flagged for a volume drop now goes to a person unless a reload brings the rows back. It used to read "no action needed" when the totals agreed with the short table. A real quiet day, such as a holiday, is now sent for review.
+- **Daily patrol as a Kestra flow** (#233, contributed by @Riya-311). `examples/kestra/flow.yaml` runs `dataranger==0.9.5` in Docker on a daily schedule and fails the flow run when an incident needs a person (exit code 2).
 
-## 0.9.5 (2026-12-21)
+## 0.9.10 (2026-12-22)
+
+A fix release for failures an outside tester met on their own files.
+
+- **A whole-number amount column no longer flags clean days** when the control totals carry `hash_total` (`--key`). `10` and `10.0` now hash as the same amount.
+- **Empty amounts no longer stop the patrol.** With `--key` it raised `AttributeError`, and a day with every amount empty raised `TypeError`.
+- **A short file no longer crashes** with `KeyError` when some weekday has no history.
+
+## 0.9.9 (2026-12-21)
+
+A small fix release. No decision, repair or output file changes.
+
+- **A control-totals file with no whole-day total now says which dates lack one** (#260). Each date needs a row with segment `*` next to its per-segment rows. A manifest that listed channels only stopped patrol with a raw `IndexError`; it now stops before any check runs and names the dates. Found by @pipavlo82 with a channel-only manifest.
+
+## 0.9.8 (2026-12-21)
+
+One new opt-in rule for teams that need to control which input rows a fix may remove. Nothing changes unless you turn it on.
+
+- **Hold fixes that would remove rows nobody allowed with `patrol --allowed-deletions FILE`** (#260, #267). Give a CSV of the input rows that may be removed, with the same column names as `--row-id` and `--key`. A proven fix that would remove any other row, whose row IDs cannot show which rows go, or when the list itself cannot be used, is held for a person, and `audit.jsonl` records `deletion_check`. It can only escalate a fix, and nothing changes without the option. Suggested and specified with @pipavlo82. See "Holding fixes that would remove rows nobody allowed" in `docs/guide.md`.
+
+## 0.9.7 (2026-12-21)
+
+A small fix release. No decision, repair or output file changes, except that `audit.jsonl` is now strict JSON.
+
+- **`audit.jsonl` is now strict JSON** (#264). A residual that could not be checked against the control totals was written as a bare `Infinity`, which strict JSON readers reject. It is now `null`, and `calibrate` reads `null` as "could not be checked", so logs written by earlier versions still work. Found when an independent checker for `--row-id` traces refused the full log (#260).
+
+## 0.9.6 (2026-12-21)
+
+Two changes: DataRanger can total a Snowflake table without pulling its rows, and a patrol can tell you which of your own input rows each fix kept or removed. The detection and repair engine is unchanged: upgrading changes no decision.
+
+- **`totals --snowflake` computes control totals inside Snowflake** (#105, #254, contributed by @YJuDeAd). The totals are built with one aggregate SELECT that runs in the warehouse, so only the per-day result rows come back instead of the table. `--days` is accepted only with `--snowflake`; with any other source it now stops with a clear error instead of being ignored.
+- **Trace which input rows a fix kept or removed with `patrol --row-id`** (#260, #261). Name a column that identifies each input row and `fixed_version.csv` keeps it, while each auto-fixed incident in `audit.jsonl` lists the row IDs kept and removed for every transaction that lost a row. The column is carried along after the decision is made, so it changes no decision and no other output column. It works with `--facts-file` and `--db` sources. See "Tracing which input rows a fix kept or removed" in `docs/guide.md`.
+
 ## 0.9.5 (2026-12-21)
 
 Three more places DataRanger can read from: MySQL and MariaDB, SQLite files and Excel workbooks. The dashboard explains two-step fixes and repeated results, and a clean patrol now closes its PagerDuty alert. All 13 changes below came from outside contributors.

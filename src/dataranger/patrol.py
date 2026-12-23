@@ -10,6 +10,7 @@ Outputs, all next to each other in an output folder:
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import date
@@ -18,6 +19,7 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
+from . import deletions
 from ._excel import is_workbook, read_sheet
 from ._file_formats import INPUT_FORMATS
 from .bench.inject import Case
@@ -32,6 +34,10 @@ from .repair.gate import select
 DEFAULT_LAMBDA = 0.0135
 
 INTERNAL = ("txn_id", "customer_id", "txn_date", "channel", "category", "amount")
+
+# Internal name for the optional input-row ID column (`--row-id`). It rides along with the rows
+# through the fixes but is never shown to the detectors, so it cannot change a decision.
+ROW_ID = "__row_id"
 
 
 _WHOLE_NUMBER_TEXT = re.compile(r"(-?\d+)\.0\Z")
@@ -77,6 +83,7 @@ class Mapping:
     category: str | None = "category"
     amount: str = "amount"
     ref_key: str = "customer_id"
+    row_id: str | None = None
 
     def _require_columns(self, df: pd.DataFrame, required: list[tuple[str, str]], table_label: str) -> None:
         """Raise SystemExit if any mapped column is missing from *df*."""
@@ -100,6 +107,11 @@ class Mapping:
         ]
         if self.category:
             required.append((self.category, "--category"))
+        if self.row_id:
+            required.append((self.row_id, "--row-id"))
+            mapped = [self.key, self.reference, self.date, self.segment, self.amount, self.category]
+            if self.row_id in mapped:
+                raise SystemExit(f"--row-id {self.row_id!r} is also a mapped column; give a separate ID column")
         self._require_columns(df, required, "facts table")
         amount = df[self.amount]
         # An object column is not evidence of text: a column of Decimal amounts and an
@@ -165,6 +177,8 @@ class Mapping:
             m["category"] = self.category
         else:
             df = df.drop(columns=["category"])
+        if self.row_id and ROW_ID in df.columns:
+            m[ROW_ID] = self.row_id
         return df.rename(columns=m)
 
 
@@ -180,7 +194,7 @@ class PatrolResult:
 def patrol(facts: pd.DataFrame, refs: pd.DataFrame, manifest: pd.DataFrame, mapping: Mapping,
            lam: float = DEFAULT_LAMBDA, source_facts: pd.DataFrame | None = None, retention_days: int = 14,
            lateness_days: int = 0, detect_ties: bool = True, restrictions: list | None = None,
-           table: str | None = None) -> PatrolResult:
+           table: str | None = None, allowed_deletions: set | None = None) -> PatrolResult:
     """Detect, propose, verify and gate. `manifest` has columns date, segment ('*' for the total), n, amount.
 
     `lateness_days` (issue #85): a day that is short of its control totals stays "still open" -- neither
@@ -189,7 +203,10 @@ def patrol(facts: pd.DataFrame, refs: pd.DataFrame, manifest: pd.DataFrame, mapp
     fixes reconcile equally well but leave different data, instead of silently picking one; see
     `repair.gate.select`. `restrictions` (issue #125): a team's own rules for when a proven fix must still
     go to a person; they can only turn an automatic fix into an escalation. `table` is the table's name, for
-    restrictions that name one."""
+    restrictions that name one. `allowed_deletions` (issue #260): the (transaction, row ID) pairs a fix may
+    remove; a proven fix that would remove any other input row goes to a person. Needs `mapping.row_id`."""
+    if allowed_deletions is not None and not mapping.row_id:
+        raise SystemExit("--allowed-deletions needs --row-id, so each input row can be told apart")
     mapping.validate_facts(facts)
     mapping.validate_refs(refs)
     mapping.validate_manifest(manifest)
@@ -197,6 +214,14 @@ def patrol(facts: pd.DataFrame, refs: pd.DataFrame, manifest: pd.DataFrame, mapp
     cust = refs.rename(columns={mapping.ref_key: "customer_id"})[["customer_id"]]
     man = mapping.totals_to_internal(manifest)
     days = sorted(pd.date_range(min(t["txn_date"]), max(t["txn_date"])).date)
+    with_totals = set(man.loc[man["channel"] == "*", "txn_date"])
+    no_total = [str(d) for d in days if d not in with_totals and (man["txn_date"] == d).any()]
+    if no_total:  # every day's check starts from its '*' row; without it the check cannot run at all
+        shown = ", ".join(no_total[:5]) + (f" and {len(no_total) - 5} more" if len(no_total) > 5 else "")
+        raise SystemExit(
+            f"control totals (manifest) have no '*' total row for {shown}. Each date needs one row "
+            f"with segment '*' (the whole day) next to its per-segment rows."
+        )
     src = mapping.to_internal(source_facts) if source_facts is not None else t.iloc[:0]
     inst = Instance(seed=0, size="user", days=days, customers=cust, source_txn=src)
     case = Case(instance=inst, source={"transactions": src, "customers": cust},
@@ -204,6 +229,8 @@ def patrol(facts: pd.DataFrame, refs: pd.DataFrame, manifest: pd.DataFrame, mapp
     recs = run(case, retention_days=retention_days if source_facts is not None else -10**6,
               lateness_days=lateness_days)
     fixed = t.copy()
+    if mapping.row_id:  # carried through the fixes, never seen by the detectors or the gate
+        fixed[ROW_ID] = facts[mapping.row_id].reindex(t.index).to_numpy()
     for r in recs:
         if r.get("late_open"):
             r["decision"] = "still open"
@@ -213,6 +240,11 @@ def patrol(facts: pd.DataFrame, refs: pd.DataFrame, manifest: pd.DataFrame, mapp
         if r["table_level"]:
             continue
         c = select(r, detect_ties=detect_ties)
+        if c and "volume_drop" in r["detectors"] and c["action"] != "reload":
+            # Totals that are short along with the table agree with it and prove nothing: a person decides.
+            r["held_for"] = "the day is far below its usual volume and no fix brings the rows back"
+            r["chosen"] = c
+            continue
         if c and not c.get("ambiguous_tie") and c["tier"] == "auto" and c["residual"] <= lam:
             r["decision"] = "no action needed" if c["action"] == "none" else "auto-fixed"
             r["applied"] = c["fix"]
@@ -228,10 +260,59 @@ def patrol(facts: pd.DataFrame, refs: pd.DataFrame, manifest: pd.DataFrame, mapp
                     r.pop("applied", None)
                     r["restricted_by"] = {"restriction": held.number, "rule": held.describe()}
                 else:
+                    if allowed_deletions is not None:
+                        scope, unauthorized = deletions.check(part, new, allowed_deletions, ROW_ID)
+                        r["deletion_check"] = {"scope": scope, "unauthorized_deletions": unauthorized}
+                        if scope != deletions.IN_SCOPE:  # the fix is proven, but it would remove a row nobody allowed
+                            r["decision"] = "escalate"
+                            r.pop("applied", None)
+                            r["chosen"] = c
+                            continue
+                    if ROW_ID in part.columns:
+                        r["row_trace"] = _trace(part, new)
                     fixed = pd.concat([fixed[fixed["txn_date"] != d], new], ignore_index=True)
         r["chosen"] = c
-    return PatrolResult(recs, mapping.to_user(fixed.sort_values(["txn_date", "txn_id"], ignore_index=True)),
+    order = ["txn_date", "txn_id"] + ([ROW_ID] if ROW_ID in fixed.columns else [])
+    return PatrolResult(recs, mapping.to_user(fixed.sort_values(order, ignore_index=True)),
                         days=[d.isoformat() for d in days], lam=lam, rows=len(t))
+
+
+def _finite_or_none(o):
+    """Strict JSON has no Infinity or NaN: a residual that could not be checked is written as null."""
+    if isinstance(o, float) and not math.isfinite(o):
+        return None
+    if isinstance(o, dict):
+        return {k: _finite_or_none(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_finite_or_none(v) for v in o]
+    return o
+
+
+def _trace(before: pd.DataFrame, after: pd.DataFrame) -> dict:
+    """Which input rows a fix kept and which it removed, by input row ID, for each transaction.
+
+    Only transactions that lost at least one row are listed. Rows a fix brought in from the source
+    (a reload) have no input row ID, so a reload is reported as `replaced_from_source` instead.
+    """
+    kept_ids = set(after[ROW_ID].dropna())
+    dropped = before[~before[ROW_ID].isin(kept_ids)]
+    changes = []
+    for txn, rows in dropped.groupby("txn_id", sort=True):
+        same = before[before["txn_id"] == txn]
+        changes.append({
+            "txn_id": _plain(txn),
+            "kept": [_plain(v) for v in same[ROW_ID][same[ROW_ID].isin(kept_ids)]],
+            "dropped": [_plain(v) for v in rows[ROW_ID]],
+        })
+    out = {"rows_dropped": int(len(dropped)), "transactions": changes}
+    if after[ROW_ID].isna().any():
+        out["replaced_from_source"] = True
+    return out
+
+
+def _plain(v):
+    """A JSON-friendly Python value for an ID read from a table."""
+    return v.item() if hasattr(v, "item") else v
 
 
 def _restricted(restrictions, table, day, rec, before: pd.DataFrame, after: pd.DataFrame):
@@ -271,7 +352,7 @@ def write_outputs(res: PatrolResult, out: Path, title: str = "DataRanger patrol 
             clean = lambda c: {k: v for k, v in c.items() if k != "correct"} if c else c  # drop benchmark-only truth
             rec = {k: v for k, v in r.items() if k not in ("candidates", "kinds", "chosen")}
             rec |= {"chosen": clean(r.get("chosen")), "candidates": [clean(c) for c in r["candidates"]]}
-            f.write(json.dumps(rec, default=str) + "\n")
+            f.write(json.dumps(_finite_or_none(rec), default=str, allow_nan=False) + "\n")
     rows = []
     for r in res.incidents:
         chosen = r.get("chosen") or {}

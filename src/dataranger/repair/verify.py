@@ -36,7 +36,10 @@ def hash_total(df: pd.DataFrame, key_col: str = "txn_id", value_col: str = "amou
     (missing) rows shift it by a small amount rather than breaking it outright."""
     if not len(df):
         return 0.0
-    h = (df[key_col].astype(str) + "|" + df[value_col].round(2).astype(str)).map(_stable_hash)
+    # As float, so a whole-number column hashes like the doubles `dataranger totals` reads (10 and 10.0 are
+    # one amount). fillna, because pandas 3 keeps a missing value missing through astype(str).
+    values = pd.to_numeric(df[value_col], errors="coerce").astype(float).round(2).astype(str).fillna("nan")
+    h = (df[key_col].astype(str).fillna("nan") + "|" + values).map(_stable_hash)
     return float(h.sum())
 
 

@@ -56,6 +56,9 @@ def print_summary(res, out, json_output=False, metadata_report=None, quiet=False
         held = [r for r in res.incidents if r.get("restricted_by")]
         if held:
             payload["held_by_playbook"] = [{"partition": r["partition"], "rule": r["restricted_by"]["rule"]} for r in held]
+        barred = [r for r in res.incidents if r.get("deletion_check", {}).get("scope", "IN_SCOPE") != "IN_SCOPE"]
+        if barred:
+            payload["held_by_allowed_deletions"] = [{"partition": r["partition"], **r["deletion_check"]} for r in barred]
         if any("runbooks" in r for r in res.incidents):
             payload["runbooks"] = [{"partition": r.get("partition") or "table-level",
                                     "matches": [{k: h[k] for k in ("file", "heading", "page")} for h in r["runbooks"]]}
@@ -70,6 +73,10 @@ def print_summary(res, out, json_output=False, metadata_report=None, quiet=False
     held = sum(bool(r.get("restricted_by")) for r in res.incidents)
     if held:
         print(f"{held} proven fix{'es were' if held != 1 else ' was'} held for a person by your playbook.")
+    barred = sum(r.get("deletion_check", {}).get("scope", "IN_SCOPE") != "IN_SCOPE" for r in res.incidents)
+    if barred:
+        print(f"{barred} proven fix{'es were' if barred != 1 else ' was'} held for a person because "
+              f"{'they' if barred != 1 else 'it'} would remove rows that are not on the allowed-deletions list.")
     if metadata_report is not None:
         print(metadata_report.coverage_line())
 
@@ -127,8 +134,8 @@ def build_parser() -> argparse.ArgumentParser:
     dm.add_argument("--runbooks", metavar="FOLDER", default=None,
                     help="a folder of fix procedures to show next to the incidents (try examples/runbooks)")
     pt = sub.add_parser("patrol", help="patrol your own tables: DuckDB, CSV/Parquet files, Snowflake, Postgres, "
-                                       "MySQL, MariaDB or dbt models")
-    src = pt.add_argument_group("DuckDB, SQLite, Snowflake, Postgres or MySQL source")
+                                       "MySQL, MariaDB, Oracle or dbt models")
+    src = pt.add_argument_group("DuckDB, SQLite, Snowflake, Postgres, MySQL or Oracle source")
     src.add_argument("--db", help="DuckDB database file")
     src.add_argument("--sqlite", metavar="FILE", help="SQLite database file")
     src.add_argument("--snowflake", nargs="?", const="", metavar="CONNECTION",
@@ -139,6 +146,9 @@ def build_parser() -> argparse.ArgumentParser:
                           "environment variable named here, and is never a flag value")
     src.add_argument("--mysql", nargs="?", const="", metavar="ENV_VAR",
                      help="read from MySQL or MariaDB; the URL comes from DATARANGER_MYSQL_URL, or from the "
+                          "environment variable named here, and is never a flag value")
+    src.add_argument("--oracle", nargs="?", const="", metavar="ENV_VAR",
+                     help="read from Oracle; the URL comes from DATARANGER_ORACLE_URL, or from the "
                           "environment variable named here, and is never a flag value")
     src.add_argument("--table", help="facts table (default report title when files are used)")
     src.add_argument("--ref-table", help="reference (customers) table")
@@ -162,6 +172,14 @@ def build_parser() -> argparse.ArgumentParser:
     pt.add_argument("--segment", default=None, help="segment column, such as channel (default: channel)")
     pt.add_argument("--category", default=None, help="optional categorical column")
     pt.add_argument("--amount", default=None, help="amount column (default: amount)")
+    pt.add_argument("--row-id", default=None, metavar="COLUMN", help=(
+        "an input column that identifies each row (a row number, a load ID). It is carried into "
+        "fixed_version.csv and audit.jsonl lists which row IDs each fix kept or removed. It never "
+        "changes a decision. File and DuckDB sources only"))
+    pt.add_argument("--allowed-deletions", default=None, metavar="FILE", help=(
+        "a CSV of the input rows a fix may remove, with the same column names as --row-id and --key. A proven "
+        "fix that would remove any other row goes to a person instead, and so does one whose row IDs cannot "
+        "show which rows go. It can only escalate a fix. Needs --row-id"))
     pt.add_argument("--days", type=int, default=None, help="patrol only the last N days (recommended for warehouses)")
     pt.add_argument("--threshold", type=gate_threshold, default=None,
                     help="gate threshold, from 0 to 0.5 (default: benchmark-calibrated)")
@@ -199,12 +217,16 @@ def build_parser() -> argparse.ArgumentParser:
     tt = sub.add_parser("totals", help="build control totals for patrol from the raw table, or from a trailer")
     tsrc = tt.add_argument_group("source (the raw or landing table the facts are loaded from)")
     tsrc.add_argument("--db", help="DuckDB database file")
-    tsrc.add_argument("--table", help="source table in the DuckDB database")
+    tsrc.add_argument("--snowflake", nargs="?", const="", metavar="CONNECTION",
+                      help="read from Snowflake; optionally name a connection from ~/.snowflake/connections.toml, "
+                           "otherwise SNOWFLAKE_ACCOUNT, SNOWFLAKE_USER and friends are used")
+    tsrc.add_argument("--table", help="source table in the DuckDB or Snowflake database")
     tsrc.add_argument("--facts-file", help=f"source as {INPUT_FORMATS}")
     tsrc.add_argument("--sheet", help="worksheet to read from an .xlsx workbook (default: the first sheet)")
     tt.add_argument("--date", default="txn_date", help="partition date column (default: txn_date)")
     tt.add_argument("--segment", default="channel", help="segment column, such as channel (default: channel)")
     tt.add_argument("--amount", default="amount", help="amount column (default: amount)")
+    tt.add_argument("--days", type=int, default=None, help="compute totals only for the last N days (for --snowflake)")
     tt.add_argument("--key", help="primary key column; adds a hash total to each day so errors that cancel in the "
                                   "sums are still caught (patrol picks it up from the totals)")
     tt.add_argument("--extras", metavar="LIST", help="more control measures on each whole-day row, comma-separated: "
@@ -284,6 +306,9 @@ def main(argv=None):
                     c = r.get("chosen")
                     if r["table_level"] or not c or str(r["partition"]) not in verdict:
                         continue
+                    for key in ("residual", "residual_partition"):  # null in the log means "could not be checked"
+                        if key in c and c[key] is None:
+                            c[key] = float("inf")
                     c["correct"] = verdict[str(r["partition"])]
                     recs.append({"table_level": False, "candidates": [c]})
         lam = calibrate(recs, args.alpha, args.delta)
@@ -301,10 +326,12 @@ def main(argv=None):
 
             from .totals import TrailerFormat, _parse_field_spec, compare_trailer_to_computed, \
                 control_totals_from_trailers, read_totals_file
-            if args.db or args.table or args.facts_file:
-                parser.error("totals: --from-trailer is its own source; don't also give --db/--table or --facts-file")
+            if args.db or args.snowflake is not None or args.table or args.facts_file:
+                parser.error("totals: --from-trailer is its own source; don't also give --db/--table, --snowflake or --facts-file")
             if args.extras or args.distinct:
                 parser.error("totals: --extras and --distinct are for totals built from a table or file, not --from-trailer")
+            if args.days is not None:
+                parser.error("totals: --days is only supported with --snowflake")
             if args.trailer_date and args.trailer_date_pattern:
                 parser.error("totals: give --trailer-date or --trailer-date-pattern, not both")
             if not args.trailer_date and not args.trailer_date_pattern:
@@ -351,16 +378,23 @@ def main(argv=None):
             parser.error(f"totals: --extras {', '.join(unknown)}: expected {' or '.join(EXTRAS)}")
         if "hash_total" in extras and not args.key:
             parser.error("totals: --extras hash_total needs --key, the primary key column to hash")
-        if bool(args.db) == bool(args.facts_file):
-            parser.error("totals: give --db with --table, or --facts-file, or --from-trailer")
-        if args.db and not args.table:
-            parser.error("totals: --db needs --table")
-        if args.table and not args.db:
-            parser.error("totals: --table needs --db; for a file use --facts-file")
+        sources = [name for name, on in (("--db", bool(args.db)),
+                                         ("--snowflake", args.snowflake is not None),
+                                         ("--facts-file", bool(args.facts_file))) if on]
+        if len(sources) != 1:
+            parser.error("totals: give --db with --table, or --facts-file, or --snowflake with --table, or --from-trailer")
+        if (args.db or args.snowflake is not None) and not args.table:
+            parser.error(f"totals: {'--db' if args.db else '--snowflake'} needs --table")
+        if args.table and not (args.db or args.snowflake is not None):
+            parser.error("totals: --table needs --db or --snowflake; for a file use --facts-file")
         if bool(args.out) == bool(args.out_table):
             parser.error("totals: give --out PATH or --out-table NAME")
         if args.out_table and not args.db:
-            parser.error("totals: --out-table writes to the --db database; with --facts-file use --out")
+            parser.error("totals: --out-table writes to the --db database; with --facts-file or --snowflake use --out")
+        if args.snowflake is not None and (args.key or extras or args.distinct):
+            parser.error("totals: --key, --extras and --distinct are not yet supported with --snowflake")
+        if args.days is not None and args.snowflake is None:
+            parser.error("totals: --days is only supported with --snowflake")
         try:
             if args.out:
                 check_output_path(args.out)
@@ -368,7 +402,8 @@ def main(argv=None):
                     parser.error("totals: --out is the --facts-file; write the totals to another file")
             totals = build(db=args.db, table=args.table, facts_file=args.facts_file,
                            date=args.date, segment=args.segment, amount=args.amount, key=args.key,
-                           min_max="min_max" in extras, distinct=args.distinct, sheet=args.sheet)
+                           min_max="min_max" in extras, distinct=args.distinct, sheet=args.sheet,
+                           snowflake=args.snowflake, days=args.days)
             if args.out:
                 write_file(args.out, totals)
             else:
@@ -413,17 +448,22 @@ def main(argv=None):
                                         ("--snowflake", args.snowflake is not None),
                                         ("--postgres", args.postgres is not None),
                                         ("--mysql", args.mysql is not None),
+                                        ("--oracle", args.oracle is not None),
                                         ("--dbt-model", bool(args.dbt_model)),
                                         ("--facts-file/--ref-file/--manifest-file", any(file_given))) if on]
         if len(chosen) > 1:
             parser.error(f"patrol: use one source, not both: {' and '.join(chosen)}")
         if not chosen:
-            parser.error("patrol: give --db, --sqlite, --snowflake, --postgres or --mysql with "
+            parser.error("patrol: give --db, --sqlite, --snowflake, --postgres, --mysql or --oracle with "
                          "--table/--ref-table/--manifest-table, "
                          "or --facts-file/--ref-file/--manifest-file, or --dbt-model")
         given = {"key": args.key, "reference": args.reference, "date": args.date, "segment": args.segment,
                  "category": args.category, "amount": args.amount, "ref_key": args.ref_key}
-        mp = Mapping(**{"category": None, **{k: v for k, v in given.items() if v is not None}})
+        if args.allowed_deletions and not args.row_id:
+            parser.error("patrol: --allowed-deletions needs --row-id")
+        if args.row_id and not (any(file_given) or args.db):
+            parser.error("patrol: --row-id works with --facts-file or --db sources only")
+        mp = Mapping(**{"category": None, "row_id": args.row_id, **{k: v for k, v in given.items() if v is not None}})
         dbt_lateness = None
         meta_report = None
         try:
@@ -446,9 +486,11 @@ def main(argv=None):
                                                                        ref_model=args.dbt_ref_model))
                     except ValueError:
                         meta_report = None
-            elif args.snowflake is not None or args.db or args.sqlite or args.postgres is not None or args.mysql is not None:
+            elif (args.snowflake is not None or args.db or args.sqlite or args.postgres is not None or args.mysql is not None
+                  or args.oracle is not None):
                 source = ("--db" if args.db else "--sqlite" if args.sqlite else "--postgres" if args.postgres is not None
-                          else "--mysql" if args.mysql is not None else "--snowflake")
+                          else "--mysql" if args.mysql is not None else "--oracle" if args.oracle is not None
+                          else "--snowflake")
                 missing = [n for n, v in zip(("--table", "--ref-table", "--manifest-table"), table_given) if not v]
                 if missing:
                     parser.error(f"patrol: missing {', '.join(missing)} for the {source} source")
@@ -465,6 +507,10 @@ def main(argv=None):
                     from .connectors.postgres import from_postgres
                     facts, refs, man = from_postgres(args.table, args.ref_table, args.manifest_table, mp,
                                                      days=args.days, dsn_env=args.postgres or None)
+                elif args.oracle is not None:
+                    from .connectors.oracle import from_oracle
+                    facts, refs, man = from_oracle(args.table, args.ref_table, args.manifest_table, mp,
+                                                   days=args.days, url_env=args.oracle or None)
                 elif args.mysql is not None:
                     from .connectors.mysql import from_mysql
                     facts, refs, man = from_mysql(args.table, args.ref_table, args.manifest_table, mp,
@@ -473,8 +519,8 @@ def main(argv=None):
                     from .connectors.snowflake import from_snowflake
                     facts, refs, man = from_snowflake(args.table, args.ref_table, args.manifest_table, mp,
                                                       days=args.days, connection=args.snowflake or None)
-                # no metadata reader for SQLite, Postgres or MySQL: the check is skipped, and the docs say so
-                if (not args.skip_metadata_check and args.postgres is None and args.mysql is None
+                # no metadata reader for SQLite, Postgres, MySQL or Oracle: the check is skipped, and the docs say so
+                if (not args.skip_metadata_check and args.postgres is None and args.mysql is None and args.oracle is None
                         and args.sqlite is None):
                     from . import metadata as metamod
                     try:
@@ -505,7 +551,16 @@ def main(argv=None):
                 rules = load(args.playbook)
             except ValueError as e:
                 raise SystemExit(f"patrol: {e}") from None
-        res = patrol(facts, refs, man, mp, lam=args.threshold if args.threshold is not None else DEFAULT_LAMBDA,
+        allowed = None
+        if args.allowed_deletions:
+            from . import deletions
+            try:
+                allowed = deletions.load(args.allowed_deletions, mp.key, mp.row_id)
+                deletions.validate(allowed, facts, mp.key, mp.row_id)
+            except ValueError as e:  # a list that cannot be trusted never lets a deletion through
+                allowed = deletions.UNUSABLE
+                print(f"patrol: {e}. Every fix that would remove rows will go to a person.", file=sys.stderr)
+        res = patrol(facts, refs, man, mp, allowed_deletions=allowed, lam=args.threshold if args.threshold is not None else DEFAULT_LAMBDA,
                      lateness_days=lateness_days, detect_ties=not args.allow_ambiguous_autofix,
                      restrictions=rules, table=table)
         if args.runbooks:

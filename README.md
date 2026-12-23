@@ -13,6 +13,7 @@
   <a href="https://doi.org/10.5281/zenodo.23787418"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.23787418.svg" alt="DOI"></a>
   <img src="https://img.shields.io/badge/python-3.10%2B-5fb98a" alt="Python 3.10+">
   <a href="https://m8ven.ai/mcp/akshaysharma1088-dataranger-173v2d?s=readme"><img src="https://m8ven.ai/badge/mcp/akshaysharma1088-dataranger-173v2d?v=d052eb71331cfc977f48f7f620ded&variant=verified" alt="M8ven verified"></a>
+  <a href="https://hol.org/guard/extensions/mcp.dataranger"><img src="https://img.shields.io/badge/HOL_Guard%20|%20DataRanger-2E5AAC?logo=shield&logoColor=white" alt="Reviewed by HOL Guard"></a>
 </p>
 
 <p align="center">
@@ -136,7 +137,9 @@ dataranger patrol --facts-file payments.csv --ref-file customers.csv \
 
 Use one source at a time. With files, `--table` is optional and only sets the report title (it defaults to the facts file name). Add `--days 45` to any source to patrol only the most recent days.
 
-The control-totals table has one row per date and segment, plus a row with segment `*` for the whole day, with columns `n` (rows) and `amount` (sum). DataRanger never modifies your tables: fixed partitions go to `fixed_version.csv`, every decision and its evidence to `audit.jsonl`, a one-row-per-incident summary for spreadsheets to `incidents.csv`, and the morning report to `dashboard.html`.
+DataRanger expects the date column to be called `txn_date` and the segment column `channel`. If yours have other names, say so: for columns called `date` and `segment`, add `--date date --segment segment`.
+
+The control-totals table has one row per date and segment, plus a row with segment `*` for the whole day, with columns `n` (rows) and `amount` (sum). Its date and segment columns carry the same names as in your facts, so `--date` and `--segment` apply to both. DataRanger never modifies your tables: fixed partitions go to `fixed_version.csv`, every decision and its evidence to `audit.jsonl`, a one-row-per-incident summary for spreadsheets to `incidents.csv`, and the morning report to `dashboard.html`.
 
 If you don't keep a control-totals table yet, build it from the raw or landing table the facts are loaded from, with the same column flags:
 
@@ -346,7 +349,7 @@ safe to apply without waking anyone up.
   <img src="https://raw.githubusercontent.com/akshaysharma1088/dataranger/main/docs/assets/runs-where-your-data-lives.jpg?v=4" alt="DataRanger reads from Snowflake, dbt models, DuckDB and files, and runs from the command line, a GitHub Action or an AI agent" width="820">
 </p>
 
-DataRanger reads from Snowflake, Postgres, MySQL and MariaDB, SQLite, dbt models, DuckDB and files, and runs from the command line, a GitHub Action or an AI agent. Whatever the source, a patrol is three `SELECT` statements: nothing is written back.
+DataRanger reads from Snowflake, Postgres, MySQL and MariaDB, Oracle, SQLite, dbt models, DuckDB and files, and runs from the command line, a GitHub Action or an AI agent. Whatever the source, a patrol is three `SELECT` statements: nothing is written back.
 
 To run it on a schedule, see the [GitHub Actions example](examples/scheduled/README.md), the [Airflow DAG example](examples/airflow/README.md) and the [Kestra flow example](examples/kestra/README.md).
 
@@ -416,6 +419,20 @@ dataranger patrol --mysql --table transactions --ref-table customers \
     --manifest-table control_totals --key txn_id --reference customer_id \
     --date txn_date --segment channel --amount amount --days 45
 ```
+
+</details>
+
+<details>
+<summary><b>Oracle</b> &nbsp;·&nbsp; read-only, same patrol</summary>
+
+```bash
+pip install "dataranger[oracle]"
+export DATARANGER_ORACLE_URL="oracle://ranger:password@localhost:1521/FREEPDB1"
+dataranger patrol --oracle --table sales.transactions --ref-table sales.customers \
+  --manifest-table sales.control_totals --days 7
+```
+
+python-oracledb runs in Thin mode, so no Oracle Client is needed. The URL comes from an environment variable, never from a flag, and the password is scrubbed from errors. The three `SELECT` statements run in a read-only transaction; connect as a user with `SELECT` grants only. See [docs/oracle.md](docs/oracle.md).
 
 </details>
 
@@ -495,12 +512,12 @@ The BigQuery target is experimental: so far it has only run against a stand-in c
 
 Run a patrol in CI, after a load or on a schedule. The action writes the result to the job summary, uploads the report, and fails the job when an incident needs a person.
 
-<img src="https://raw.githubusercontent.com/akshaysharma1088/dataranger/main/docs/assets/readme/code/c16.svg?v=5" alt="Terminal, yaml: - uses: akshaysharma1088/dataranger@v0.9.5">
+<img src="https://raw.githubusercontent.com/akshaysharma1088/dataranger/main/docs/assets/readme/code/c16.svg?v=10" alt="Terminal, yaml: - uses: akshaysharma1088/dataranger@v0.9.10">
 
 <details><summary>Copy as text</summary>
 
 ```yaml
-- uses: akshaysharma1088/dataranger@v0.9.5
+- uses: akshaysharma1088/dataranger@v0.9.10
   with:
     snowflake: "true"
     table: ANALYTICS.GOLD.PAYMENTS
@@ -521,12 +538,12 @@ Run a patrol in CI, after a load or on a schedule. The action writes the result 
 
 After `dbt build`, one line is enough when the mapping is in the model's `meta` block:
 
-<img src="https://raw.githubusercontent.com/akshaysharma1088/dataranger/main/docs/assets/readme/code/c17.svg?v=5" alt="Terminal, yaml: - uses: akshaysharma1088/dataranger@v0.9.5">
+<img src="https://raw.githubusercontent.com/akshaysharma1088/dataranger/main/docs/assets/readme/code/c17.svg?v=10" alt="Terminal, yaml: - uses: akshaysharma1088/dataranger@v0.9.10">
 
 <details><summary>Copy as text</summary>
 
 ```yaml
-- uses: akshaysharma1088/dataranger@v0.9.5
+- uses: akshaysharma1088/dataranger@v0.9.10
   with:
     dbt-model: fct_payments
 ```
@@ -607,7 +624,7 @@ docker run --rm -i ghcr.io/akshaysharma1088/dataranger:latest
 
 Runs DataRanger as the same MCP server over stdio, for hosts that run tools in a container rather
 than a local Python environment. Pin a version instead of `latest` with
-`ghcr.io/akshaysharma1088/dataranger:v0.9.5`, and so on for any tagged release.
+`ghcr.io/akshaysharma1088/dataranger:v0.9.10`, and so on for any tagged release.
 
 </details>
 

@@ -42,6 +42,29 @@ def backticked(name: str) -> str:
     return ".".join("`" + (p[1:-1] if p[0] in "\"`" else p).replace("`", "``") + "`" for p in parts)
 
 
+# Oracle's reserved words (V$RESERVED_WORDS, reserved = 'Y'): a column or table with one of these names,
+# such as DATE or LEVEL, has to be written in "quotes".
+_ORACLE_RESERVED = frozenset("""
+ACCESS ADD ALL ALTER AND ANY AS ASC AUDIT BETWEEN BY CHAR CHECK CLUSTER COLUMN COMMENT COMPRESS CONNECT
+CREATE CURRENT DATE DECIMAL DEFAULT DELETE DESC DISTINCT DROP ELSE EXCLUSIVE EXISTS FILE FLOAT FOR FROM
+GRANT GROUP HAVING IDENTIFIED IMMEDIATE IN INCREMENT INDEX INITIAL INSERT INTEGER INTERSECT INTO IS LEVEL
+LIKE LOCK LONG MAXEXTENTS MINUS MLSLABEL MODE MODIFY NOAUDIT NOCOMPRESS NOT NOWAIT NULL NUMBER OF OFFLINE
+ON ONLINE OPTION OR ORDER PCTFREE PRIOR PUBLIC RAW RENAME RESOURCE REVOKE ROW ROWID ROWNUM ROWS SELECT
+SESSION SET SHARE SIZE SMALLINT START SUCCESSFUL SYNONYM SYSDATE TABLE THEN TO TRIGGER UID UNION UNIQUE
+UPDATE USER VALIDATE VALUES VARCHAR VARCHAR2 VIEW WHENEVER WHERE WITH
+""".split())
+
+
+def oracle_name(name: str) -> str:
+    """A checked identifier or qualified table name written for Oracle.
+
+    Plain parts stay unquoted, which Oracle reads without regard to case. A reserved word is quoted in upper
+    case, the name Oracle stores for an unquoted identifier. A "quoted" part is left as given.
+    """
+    parts = re.findall(r'"[^"]*"|[^.]+', name)
+    return ".".join(f'"{p.upper()}"' if p.upper() in _ORACLE_RESERVED else p for p in parts)
+
+
 def cutoff(days: int | None, today: date | None = None) -> date | None:
     """First date to read when only the last `days` days are wanted (today counts as day one)."""
     if days is None:
@@ -65,17 +88,20 @@ def build_queries(table: str, ref_table: str, manifest_table: str, mapping, days
     standard DATE '...' literal, which both servers compare with DATE and DATETIME columns. Here too the column is
     not wrapped in a function, so an index or a partition on it can still be used.
 
+    dialect "oracle" quotes reserved words (see `oracle_name`) and writes the cutoff as a DATE '...' literal,
+    with the column left unwrapped so an index or a partition on it can still be used.
+
     dialect "sqlite" writes the cutoff as a plain '...' string literal, which SQLite compares with its TEXT dates;
     SQLite has no `::` cast and does not accept the DATE '...' literal form.
     """
     bigquery, mysql = dialect == "bigquery", dialect == "mysql"
-    sqlite = dialect == "sqlite"
+    sqlite, oracle = dialect == "sqlite", dialect == "oracle"
     since = cutoff(days, today)
     literal = ""
     if since:
-        literal = (f"'{since.isoformat()}'" if bigquery or sqlite else f"DATE '{since.isoformat()}'" if mysql
+        literal = (f"'{since.isoformat()}'" if bigquery or sqlite else f"DATE '{since.isoformat()}'" if mysql or oracle
                    else f"'{since.isoformat()}'::date")
-    name = backticked if mysql else (lambda n: n)
+    name = backticked if mysql else oracle_name if oracle else (lambda n: n)
     where = f" where {name(column(mapping.date, 'date column'))} >= {literal}" if since else ""
     fact_cols = [mapping.key, mapping.reference, mapping.date, mapping.segment, mapping.amount]
     if mapping.category:

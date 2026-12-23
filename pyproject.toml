@@ -21,7 +21,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=7", "ipython>=8", "pyyaml>=6", "pypdf>=4", "psycopg[binary]>=3.1", "PyMySQL>=1.1", "openpyxl>=3.1"]
+test = ["pytest>=7", "ipython>=8", "pyyaml>=6", "pypdf>=4", "psycopg[binary]>=3.1", "PyMySQL>=1.1", "openpyxl>=3.1", "oracledb>=2"]
 # read from Snowflake: `dataranger patrol --snowflake ...`
 snowflake = ["snowflake-connector-python[pandas]>=3.12"]
 # patrol dbt models: `dataranger patrol --dbt-model ...` (add the snowflake, postgres or bigquery extra for those targets)
@@ -30,6 +30,8 @@ dbt = ["pyyaml>=6"]
 postgres = ["psycopg[binary]>=3.1"]
 # a MySQL or MariaDB source (`patrol --mysql`): `pip install "dataranger[mysql]"`
 mysql = ["PyMySQL>=1.1"]
+# an Oracle source (`patrol --oracle`): `pip install "dataranger[oracle]"`
+oracle = ["oracledb>=2"]
 # read .xlsx workbooks with `--facts-file`/`--ref-file`/`--manifest-file`: `pip install "dataranger[excel]"`
 excel = ["openpyxl>=3.1"]
 # a dbt BigQuery target (experimental): `pip install "dataranger[dbt,bigquery]"`

@@ -28,3 +28,28 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[test]"
       - run: pytest -q
+  oracle:
+    runs-on: ubuntu-24.04
+    services:
+      oracle:
+        image: gvenzl/oracle-free:23-slim-faststart
+        env:
+          ORACLE_PASSWORD: ranger
+          APP_USER: ranger
+          APP_USER_PASSWORD: ranger
+        ports:
+          - 1521:1521
+        options: >-
+          --health-cmd healthcheck.sh
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[test]"
+      - run: pytest -q -rs tests/test_oracle_source.py
+        env:
+          DATARANGER_ORACLE_TEST_URL: oracle://ranger:ranger@127.0.0.1:1521/FREEPDB1

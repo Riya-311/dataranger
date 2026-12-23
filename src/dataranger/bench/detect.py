@@ -101,6 +101,8 @@ def detect(warehouse: dict[str, pd.DataFrame], expected_days: list[date],
     base = day["a"].median()
     flagged = {f.partition for f in out if f.detector == "scale_shift"}
     for _, r in day.iterrows():
+        if pd.isna(r["a"]):  # every amount of the day is empty: the control totals report it
+            continue
         if r["a"] / base >= scale_ratio / 4 and _iso(r["txn_date"]) not in flagged:
             out.append(Finding("scale_shift", "transactions", _iso(r["txn_date"]), float(r["a"] / base),
                                {"mean": float(r["a"]), "usual": float(base)}))
