@@ -4,7 +4,7 @@
 
 - **Read Oracle directly with `patrol --oracle`.** Install with `pip install "dataranger[oracle]"` (python-oracledb Thin mode, no Oracle Client). The URL comes from `DATARANGER_ORACLE_URL`, and the three reads run in one read-only transaction. See `docs/oracle.md`.
 - **A short day is no longer passed because its control totals are short too.** A day flagged for a volume drop now goes to a person unless a reload brings the rows back. It used to read "no action needed" when the totals agreed with the short table. A real quiet day, such as a holiday, is now sent for review.
-- **Daily patrol as a Kestra flow** (#233, contributed by @Riya-311). `examples/kestra/flow.yaml` runs `dataranger==0.9.5` in Docker on a daily schedule and fails the flow run when an incident needs a person (exit code 2).
+- **Daily patrol as a Kestra flow** (#233, contributed by @Riya-311). `examples/kestra/flow.yaml` runs `dataranger==0.9.10` in Docker on a daily schedule and fails the flow run when an incident needs a person (exit code 2).
 
 ## 0.9.10 (2026-12-22)
 

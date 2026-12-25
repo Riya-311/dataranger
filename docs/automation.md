@@ -58,10 +58,7 @@ Use the [daily patrol asset example](https://github.com/akshaysharma1088/dataran
 
 ## Kestra
 
-See [examples/kestra/README.md](../examples/kestra/README.md) and
-[examples/kestra/flow.yaml](../examples/kestra/flow.yaml) for a daily scheduled
-patrol running `dataranger==0.9.5` in Docker with `--json --fail-on-escalate`.
-Exit code `2` fails the Kestra run when human review is needed.
+See the [Kestra flow example](https://github.com/akshaysharma1088/dataranger/blob/main/examples/kestra/README.md) and its [flow.yaml](https://github.com/akshaysharma1088/dataranger/blob/main/examples/kestra/flow.yaml) for a daily scheduled patrol running `dataranger==0.9.10` in Docker with `--json --fail-on-escalate`. Exit code `2` fails the Kestra run when human review is needed.
 
 ## Webhook notifications
 

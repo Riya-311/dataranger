@@ -17,8 +17,8 @@ tasks:
           type: io.kestra.plugin.scripts.runner.docker.Docker
         commands:
           - |
-            set -euo pipefail
-            python -m pip install --no-cache-dir dataranger==0.9.5 duckdb
+            set -eu
+            python -m pip install --no-cache-dir dataranger==0.9.10 duckdb
             python examples/scheduled/make_demo_db.py /tmp/dataranger-demo.duckdb
             dataranger patrol \
               --db /tmp/dataranger-demo.duckdb \

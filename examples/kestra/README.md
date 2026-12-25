@@ -6,7 +6,7 @@ two tasks:
 - `clone-repo` clones the repository so the flow can run
   `examples/scheduled/make_demo_db.py` (the demo generator is not bundled in the
   `pip` package).
-- `patrol` runs `dataranger==0.9.5` inside `python:3.12-slim`, builds the demo
+- `patrol` runs `dataranger==0.9.10` inside `python:3.12-slim`, builds the demo
   DuckDB database, and executes
   `dataranger patrol ... --json --fail-on-escalate`.
 
