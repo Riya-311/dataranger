@@ -2,9 +2,9 @@
 
 ## The patrol loop
 
-1. **Detect.** Rules and statistics find nulls, duplicates, schema drift, late partitions, broken references, unit errors and silent shifts. No LLM.
+1. **Detect.** Rules and statistics find nulls, duplicates, schema drift, late partitions, broken references, unit errors, turned signs and silent shifts. No LLM.
 2. **Diagnose.** The alerts that fired on a day point to its possible causes. No LLM.
-3. **Propose fix.** Every fix that could explain those alerts, from a fixed menu of templates (dedupe, backfill, quarantine, patch). No LLM in a patrol; the benchmark also tries a language model as the proposer and measures how it does.
+3. **Propose fix.** Every fix that could explain those alerts, from a fixed menu of templates (dedupe, backfill, quarantine, turn a sign, patch). No LLM in a patrol; the benchmark also tries a language model as the proposer and measures how it does.
 4. **Verify.** [pipeverify](https://github.com/akshaysharma1088/pipeverify) checks the fix against source data, on a copy.
 5. **Gate.** Proven and low risk: applied as a new version, never an overwrite. Anything else: escalated.
 6. **Report.** Every detection, fix and decision lands on a live dashboard and an audit log.
@@ -114,6 +114,16 @@ dataranger patrol ... --playbook playbook.yml
 ```
 
 A restriction can only turn an automatic fix into an escalation, never the reverse, so the worst a wrong rule can do is ask a person. A fix held this way stays out of `fixed_version.csv`; the report says the fix was proven and names the rule that held it, and `audit.jsonl`, `--json`, the Markdown summary and the MCP tools (`playbook`) carry the same. A playbook with a mistake stops the patrol before it reads any data, naming the entry at fault. `.json` playbooks need nothing extra; `.yml` needs `pip install "dataranger[runbooks]"`. A sample is in [`examples/runbooks/playbook.yml`](https://github.com/akshaysharma1088/dataranger/blob/main/examples/runbooks/playbook.yml). Mapping a problem to a preferred fix is not built yet (#124).
+
+## Refunds that arrive with the wrong sign
+
+A payment feed often keeps refunds as negative amounts. If one day's refunds arrive as positive amounts, the row count still matches and the day is too high by twice the refunds. When a segment (`--segment`) or category (`--category`) has the opposite sign from the one it has on its other days, the patrol reports `sign_shift`, names the group and tries `flip_sign(channel=refund)`.
+
+- **The history is only a hint.** The group needs at least five other days, and at least 80% of its other days must have the usual sign. A group that is always positive, or that often changes sign, is never named. A real change of sign that matches its totals is listed as checked and left alone.
+- **The control totals are the proof, and close is not enough.** `flip_sign` runs on its own only when every count matches exactly and every amount matches to the cent, whatever `--threshold` says. That includes groups with a slash in their name, such as `EU/refund`; a total that fits no group counts as a mismatch. A stale or rounded total, or a second problem without a fix, sends the day to a person with the group named.
+- **Two explanations go to a person.** When turning `refund` and turning `chargeback` both match the totals, the report shows both and neither is applied.
+
+If refunds cannot be told apart by the segment or the category column, the patrol still sees that the day does not match but cannot name them. Point `--category` at the column that holds the event type.
 
 ## Escalating an ambiguous tie
 

@@ -1,0 +1,63 @@
+{
+ "instances": 150,
+ "threshold": 0.0135,
+ "outcomes": {
+  "big_ticket_day": {
+   "left alone": 271,
+   "to a person": 29
+  },
+  "broken_refs": {
+   "fixed": 5,
+   "to a person": 295
+  },
+  "duplicates": {
+   "fixed": 274,
+   "to a person": 26
+  },
+  "false_alarm": {
+   "fixed, wrong": 1,
+   "left alone": 433,
+   "to a person": 414
+  },
+  "late_partition": {
+   "fixed": 86,
+   "to a person": 214
+  },
+  "partial_late": {
+   "fixed": 99,
+   "left alone, wrong": 11,
+   "to a person": 190
+  },
+  "refund_reversals": {
+   "left alone": 277,
+   "to a person": 23
+  },
+  "rekeyed_duplicates": {
+   "fixed": 276,
+   "to a person": 24
+  },
+  "silent_drop": {
+   "fixed": 88,
+   "to a person": 212
+  },
+  "turned_sign": {
+   "fixed": 260,
+   "to a person": 40
+  },
+  "unit_scale": {
+   "fixed": 284,
+   "fixed, wrong": 1,
+   "to a person": 15
+  },
+  "versioned_duplicates": {
+   "fixed": 264,
+   "fixed, wrong": 4,
+   "to a person": 32
+  },
+  "volume_spike": {
+   "fixed, wrong": 2,
+   "left alone": 277,
+   "to a person": 20
+  }
+ }
+}

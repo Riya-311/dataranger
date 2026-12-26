@@ -16,7 +16,7 @@ See [Getting started](getting-started.md#try-it), [Benchmarks](benchmarks.md).
 
 ### Candidate fix
 
-One possible repair for an *[incident](#incident)*, taken from a fixed menu of templates: remove duplicates, reload from the source, rescale amounts, quarantine rows, trim, remap, or leave the data as it is. DataRanger tries every candidate that could explain what went wrong on a copy of the day's rows, then measures how far each result is from the source's *[control totals](#control-totals)*. Your table is never changed in place.
+One possible repair for an *[incident](#incident)*, taken from a fixed menu of templates: remove duplicates, reload from the source, rescale amounts, turn the sign of one group, quarantine rows, trim, remap, or leave the data as it is. DataRanger tries every candidate that could explain what went wrong on a copy of the day's rows, then measures how far each result is from the source's *[control totals](#control-totals)*. Your table is never changed in place.
 
 For example, on a demo day where one channel's amounts were loaded 100 times too large, the candidate "divide that channel's amounts by 100" matches the source exactly, while the same fix on every channel would leave a 99% gap.
 

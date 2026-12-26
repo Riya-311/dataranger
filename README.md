@@ -71,9 +71,9 @@ and files a report. DataRanger does the same for your tables.
 
 Most data-quality tools stop at an alert. Letting an AI agent fix data is the obvious next step, and a risky one: a wrong fix can pass every monitor you have. So every patrol follows the same six steps.
 
-1. **Detect.** Rules and statistics find nulls, duplicates, schema drift, late partitions, broken references, unit errors and silent shifts. No LLM.
+1. **Detect.** Rules and statistics find nulls, duplicates, schema drift, late partitions, broken references, unit errors, turned signs and silent shifts. No LLM.
 2. **Diagnose.** The alerts that fired on a day point to its possible causes. No LLM.
-3. **Propose fix.** Every fix that could explain those alerts, from a fixed menu of templates (dedupe, backfill, quarantine, patch). No LLM in a patrol; the benchmark also tries a language model as the proposer and measures how it does.
+3. **Propose fix.** Every fix that could explain those alerts, from a fixed menu of templates (dedupe, backfill, quarantine, turn a sign, patch). No LLM in a patrol; the benchmark also tries a language model as the proposer and measures how it does.
 4. **Verify.** [pipeverify](https://github.com/akshaysharma1088/pipeverify) checks the fix against source data, on a copy.
 5. **Gate.** Proven and low risk: applied as a new version, never an overwrite. Anything else: escalated.
 6. **Report.** Every detection, fix and decision lands on a live dashboard and an audit log.

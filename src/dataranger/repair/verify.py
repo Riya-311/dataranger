@@ -109,6 +109,42 @@ def residual(part: pd.DataFrame, manifest: pd.DataFrame, d, granularity: str = "
     return float(max(gaps))
 
 
+def matches_to_the_cent(part: pd.DataFrame, manifest: pd.DataFrame, d) -> bool:
+    """True when the partition agrees with every one of its control totals: counts exactly, amounts to the cent.
+
+    Stricter than a small residual. Turning the sign of a small group moves a day by less than a stale total
+    may be off, so "close" cannot tell a turned sign from a real change; only an exact match can."""
+    m = manifest[manifest["txn_date"] == d]
+    if m.empty:
+        return False
+
+    def same(a, b) -> bool:  # False when either side is missing
+        a, b = float(a), float(b)
+        # the extra room only absorbs float noise at exactly half a cent
+        return abs(a - b) <= 0.005 + 1e-14 * max(abs(a), abs(b), 1.0)
+
+    tot = m[m["channel"] == "*"].iloc[0]
+    ok = len(part) == tot["n"] and same(part["amount"].sum(), tot["amount"])
+    for col in tot.index:
+        if pd.isna(tot[col]):
+            continue
+        if col in ("min_amount", "max_amount"):
+            ok = ok and same(getattr(part["amount"], col[:3])(), tot[col])
+        elif col.startswith("distinct_") and col[len("distinct_"):] in part.columns:
+            ok = ok and distinct_count(part, col[len("distinct_"):]) == tot[col]
+        elif col == "hash_total":
+            ok = ok and _hash_gap(part, tot) == 0.0
+    names = part["channel"].astype(str)
+    pairs = names + "/" + part["category"].astype(str)
+    for _, r in m[m["channel"] != "*"].iterrows():
+        # "a/b" can be a channel of that name or category b of channel a. It has to match every reading the rows
+        # allow; when they allow none, the only total that can match is an empty one.
+        name = str(r["channel"])
+        readings = [part[on] for on in (names == name, pairs == name) if on.any()] or [part.iloc[:0]]
+        ok = ok and all(len(seg) == r["n"] and same(seg["amount"].sum(), r["amount"]) for seg in readings)
+    return bool(ok)
+
+
 COLS = ["txn_id", "customer_id", "channel", "category", "amount"]
 
 

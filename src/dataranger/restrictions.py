@@ -22,7 +22,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 PROBLEMS = ("duplicate_keys", "duplicate_rows", "missing_partition", "orphan_keys", "volume_drop", "volume_rise",
-            "mix_drop", "mix_rise", "scale_shift", "reconcile_gap", "null_spike")
+            "mix_drop", "mix_rise", "scale_shift", "sign_shift", "reconcile_gap", "null_spike")
 KINDS = ("never_autofix", "escalate_if_rows_changed_over", "escalate_if_amount_changed_over")
 OPTIONS = ("table", "when", "reason", "last_days")
 CALENDAR = ("month_end", "quarter_end", "always")

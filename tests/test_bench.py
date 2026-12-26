@@ -4,7 +4,7 @@ import pytest
 from dataranger.bench import detect, generate, inject, score
 from dataranger.bench import realdata
 from dataranger.bench.detect_cells import detect_cells, prf
-from dataranger.bench.inject import HARD_TYPES, EXPECTED
+from dataranger.bench.inject import EXPECTED, HARD_TYPES, SIGN_TYPES
 from dataranger.cli import main
 
 
@@ -21,7 +21,7 @@ def test_generation_is_deterministic():
 
 def test_every_issue_has_an_expected_decision(case):
     _, c = case
-    assert {i.kind for i in c.issues} == set(EXPECTED) - set(HARD_TYPES) - {"missing_manifest"}
+    assert {i.kind for i in c.issues} == set(EXPECTED) - set(HARD_TYPES) - set(SIGN_TYPES) - {"missing_manifest"}
     for i in c.issues:
         assert (i.fix["action"], i.decision) == EXPECTED[i.kind]
 

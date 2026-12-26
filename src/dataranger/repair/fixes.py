@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 TIER = {"none": "auto", "dedupe": "auto", "dedupe_business": "auto", "reload": "auto", "rescale": "auto",
+        "flip_sign": "auto",
         "trim": "escalate", "trim_value": "escalate", "quarantine": "escalate", "remap": "escalate", "seq": "auto"}
 
 
@@ -66,6 +67,11 @@ def apply(fix: Fix, part: pd.DataFrame, source_part: pd.DataFrame | None, custom
     if a == "rescale":
         sel = np.ones(len(p), bool) if fix.p("channel") is None else (p["channel"] == fix.p("channel")).to_numpy()
         p.loc[sel, "amount"] = np.round(p.loc[sel, "amount"] * fix.p("factor"), 2)
+        return p
+    if a == "flip_sign":  # one group's amounts arrived with the opposite sign
+        col = "channel" if fix.p("channel") is not None else "category"
+        sel = p[col].eq(fix.p(col)).fillna(False).to_numpy(bool)
+        p.loc[sel, "amount"] = 0 - p.loc[sel, "amount"]  # not -x, which turns 0.0 into -0.0
         return p
     if a == "trim":  # cut the partition back to its usual volume, dropping the newest rows
         return p.sort_values("txn_id").head(int(fix.p("to")))

@@ -125,11 +125,12 @@ const fixInf=c=>{if(c&&(c.residual===null||c.residual===undefined))c.residual=In
 D.incidents.forEach(r=>{(r.candidates||[]).forEach(fixInf);fixInf(r.chosen)});
 const FIX = {none:()=>'Leave the data as it is', dedupe:p=>p.keep==='last'?'Remove duplicate keys, keep the latest copy':'Remove duplicate keys, keep the first copy',
  dedupe_business:()=>'Remove rows re-sent under new keys', reload:()=>'Reload the partition from the source',
- rescale:p=>(p.channel?`Rescale ${p.channel} amounts`:'Rescale all amounts')+` by ${p.factor}`, trim:p=>`Trim back to ${p.to} rows`,
+ rescale:p=>(p.channel?`Rescale ${p.channel} amounts`:'Rescale all amounts')+` by ${p.factor}`,
+ flip_sign:p=>`Turn the sign of ${p.channel??p.category} amounts`, trim:p=>`Trim back to ${p.to} rows`,
  trim_value:p=>`Trim excess ${p.value} rows`, quarantine:()=>'Quarantine rows with unknown customers', remap:()=>'Remap the renamed column'};
 const ALERT = {duplicate_keys:'Duplicate keys', duplicate_rows:'Rows re-sent under new keys', missing_partition:'Partition missing',
  orphan_keys:'Unknown customers', volume_drop:'Volume drop', volume_rise:'Volume spike', mix_drop:'Category or channel share fell',
- mix_rise:'Category or channel share rose', scale_shift:'Amounts on a different scale', reconcile_gap:'Does not match source totals',
+ mix_rise:'Category or channel share rose', scale_shift:'Amounts on a different scale', sign_shift:'Amounts with the opposite sign', reconcile_gap:'Does not match source totals',
  schema_contract:'Schema changed', null_spike:'Column suddenly empty', late_open:'Short of source totals, still within the lateness window'};
 const KIND = {'auto-fixed':'fixed','no action needed':'benign','escalate':'escalate','still open':'open'};
 const LABEL = {fixed:'Fixed and proven', benign:'Checked, left alone', escalate:'Needs you', open:'Still waiting on late data'};
@@ -220,6 +221,7 @@ function why(r){const c=r.chosen;const ctx=r.context||{};
  if(c&&c.ambiguous_tie)return`${c.tie_candidates.length} fixes all match the source's control totals equally well, but they leave the data in different states. DataRanger can't tell which is right from the totals alone, so a person picks.`;
  if(!c)return'No fix could be proposed for this alert.';
  if(!isFinite(c.residual))return`Every fix DataRanger could try would still leave duplicate keys, unknown customers or an empty partition.`;
+ if(c.inexact)return`The best-supported fix, "${fixName(c.fix).toLowerCase()}", still differs from the source by ${pct(c.residual)}. A turned sign is corrected only when every control total matches to the cent, so a person decides.`;
  if(c.tier!=='auto')return`The best-supported fix, "${fixName(c.fix).toLowerCase()}", deletes data or changes its meaning, so a person decides.`;
  return`The best-supported fix, "${fixName(c.fix).toLowerCase()}", still differs from the source by ${pct(c.residual)}, above the certified threshold of ${pct(lam)}.`}
 

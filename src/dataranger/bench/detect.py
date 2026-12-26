@@ -31,7 +31,7 @@ def _iso(d) -> str:
 
 def detect(warehouse: dict[str, pd.DataFrame], expected_days: list[date],
            z_volume: float = 4.0, z_mix: float = 5.0, scale_ratio: float = 20.0,
-           null_jump: float = 0.5) -> list[Finding]:
+           null_jump: float = 0.5, sign_days: float = 0.8, min_sign_days: int = 5) -> list[Finding]:
     con = duckdb.connect()
     t = warehouse["transactions"]
     con.register("txn", t)
@@ -94,7 +94,7 @@ def detect(warehouse: dict[str, pd.DataFrame], expected_days: list[date],
         base = g["m"].median()
         for _, r in g.iterrows():
             ratio = r["m"] / base if base else 1.0
-            if ratio >= scale_ratio or ratio <= 1 / scale_ratio:
+            if abs(ratio) >= scale_ratio or abs(ratio) <= 1 / scale_ratio:  # a turned sign is not a scale
                 out.append(Finding("scale_shift", "transactions", _iso(r["txn_date"]), float(ratio),
                                    {"channel": ch, "median": float(r["m"]), "usual": float(base)}))
     day = con.execute("select txn_date, avg(amount) a from txn group by 1").df()
@@ -106,6 +106,8 @@ def detect(warehouse: dict[str, pd.DataFrame], expected_days: list[date],
         if r["a"] / base >= scale_ratio / 4 and _iso(r["txn_date"]) not in flagged:
             out.append(Finding("scale_shift", "transactions", _iso(r["txn_date"]), float(r["a"] / base),
                                {"mean": float(r["a"]), "usual": float(base)}))
+
+    out += _sign_shifts(t, sign_days, min_sign_days)
 
     # Mix shift: a category or channel whose share of the partition moves far from usual.
     for col in ("category", "channel"):
@@ -133,6 +135,40 @@ def detect(warehouse: dict[str, pd.DataFrame], expected_days: list[date],
     return out
 
 
+def _sign_shifts(t: pd.DataFrame, sign_days: float, min_days: int, one_sided: float = 0.9) -> list[Finding]:
+    """A channel or category whose amounts have the opposite sign from the one they have on its other days.
+
+    A day has a sign when at least `one_sided` of its non-zero amounts share it and their sum agrees. A group has a
+    usual sign when at least `sign_days` of its other days, and no fewer than `min_days` of them, have that one. So
+    a group that is always positive, or that often changes sign, is never named. This is only a hint: a real change
+    of sign looks the same here, and the control totals tell the two apart.
+    """
+    out: list[Finding] = []
+    amount = pd.to_numeric(t["amount"], errors="coerce").astype(float)
+    signs = pd.DataFrame({"d": t["txn_date"], "sum": amount, "pos": amount > 0, "neg": amount < 0})
+    for col in ("channel", "category"):
+        if col == "category" and t[col].nunique() < 2:  # no real grouping
+            continue
+        g = signs.assign(v=t[col]).dropna(subset=["v"]).groupby(["v", "d"], observed=True)[["sum", "pos", "neg"]].sum()
+        g = g[g["pos"] + g["neg"] > 0]
+        share = g["pos"] / (g["pos"] + g["neg"])
+        g["sign"] = 0
+        g.loc[(share >= one_sided) & (g["sum"] > 0), "sign"] = 1
+        g.loc[(share <= 1 - one_sided) & (g["sum"] < 0), "sign"] = -1
+        for v, days in g.groupby(level="v", observed=True):
+            others = len(days) - 1
+            if others < min_days:
+                continue
+            for (_, d), r in days[days["sign"] != 0].iterrows():
+                usual = int((days["sign"] == -r["sign"]).sum())
+                if usual >= min_days and usual / others >= sign_days:
+                    now, before = ("positive", "negative") if r["sign"] > 0 else ("negative", "positive")
+                    out.append(Finding("sign_shift", "transactions", _iso(d), float(r["sum"]),
+                                       {"column": col, "value": v, "now": now, "usual": before,
+                                        "days_with_usual_sign": usual, "other_days": others}))
+    return out
+
+
 # Which detector finding counts as a correct catch for which issue type.
 CATCHES = {
     "duplicates": {"duplicate_keys"},
@@ -144,6 +180,7 @@ CATCHES = {
     "silent_drop": {"volume_drop", "mix_drop"},
     "partial_late": {"volume_drop", "mix_drop"},
     "rekeyed_duplicates": {"duplicate_rows"},
+    "turned_sign": {"sign_shift"},
 }
 
 

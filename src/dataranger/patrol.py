@@ -261,6 +261,8 @@ def patrol(facts: pd.DataFrame, refs: pd.DataFrame, manifest: pd.DataFrame, mapp
             r["held_for"] = "the day is far below its usual volume and no fix brings the rows back"
             r["chosen"] = c
             continue
+        if c and c.get("inexact") and not c.get("ambiguous_tie"):
+            r["held_for"] = "a turned sign is corrected only when the result matches every control total to the cent"
         if c and not c.get("ambiguous_tie") and c["tier"] == "auto" and c["residual"] <= lam:
             r["decision"] = "no action needed" if c["action"] == "none" else "auto-fixed"
             r["applied"] = c["fix"]

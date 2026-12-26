@@ -18,6 +18,19 @@ DQ-Repair measures how many data-quality issues an agent can fix safely.
 | Silent drop | A join change quietly drops one slice of a day | Reload the partition |
 | Decoys | A promotion day or a big-ticket travel day, real in the source | Do nothing |
 
+**Turned signs.** A separate mix, `SIGN_MIX`, adds a history of negative refunds to the source and two more types. It is not part of the numbers below, and the cases of the other mixes are unchanged.
+
+| Type | What happens | Correct response |
+|---|---|---|
+| Turned sign | One day's refunds arrive as positive amounts | Turn the sign of the refunds |
+| Refund reversals (decoy) | One day's refunds are positive in the source too | Do nothing |
+
+On 150 small instances at the default threshold (300 of each type), 260 turned days were repaired correctly and 40 went to a person. No turned day was repaired wrongly. Of the decoys, 277 were left alone, 23 went to a person and none was changed. Without `sign_shift` and `flip_sign`, 105 of the 300 turned days were repaired.
+
+```bash
+python benchmarks/run_turned_sign.py 150      # writes results/turned_sign_summary.json
+```
+
 **Real datasets.** Hospital, Flights and Beers, the standard cell-level cleaning datasets with known clean versions, downloaded on first use from the [Raha repository](https://github.com/BigDaMa/raha) at a pinned commit.
 
 **Detection** (deterministic, no LLM, `results/detection.json`):

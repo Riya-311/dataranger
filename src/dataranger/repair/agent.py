@@ -10,6 +10,7 @@ model. An LLM proposer plugs in at `propose` and is compared against this one.
 from __future__ import annotations
 
 from datetime import date, timedelta
+from itertools import combinations
 
 import numpy as np
 import pandas as pd
@@ -17,15 +18,41 @@ import pandas as pd
 from ..bench.detect import Finding, detect
 from ..bench.inject import Case
 from . import fixes as F
-from .verify import matches_truth, residual, table_fingerprint
+from .verify import matches_to_the_cent, matches_truth, residual, table_fingerprint
 
 # What a rules-based auto-fixer does for each alert, with no checks.
 DEFAULT_FIX = {"duplicate_keys": "dedupe", "duplicate_rows": "dedupe_business", "missing_partition": "reload", "orphan_keys": "quarantine",
                "volume_drop": "reload", "mix_drop": "reload", "reconcile_gap": "reload", "volume_rise": "trim", "mix_rise": "trim_value",
-               "scale_shift": "rescale"}
+               "scale_shift": "rescale", "sign_shift": "flip_sign"}
+
+MAX_TURNED = 3  # up to this many turned groups, every combination of them is tried
 
 
 CHANNELS = ("card", "ach", "p2p", "wire")  # the benchmark's segments, in the order v0.1 enumerated them
+
+
+def _sign_fixes(findings: list[Finding]) -> list[F.Fix]:
+    """Turn back the sign of the groups that look turned, alone and together.
+
+    Several groups can be named on one day while only some are wrong, so every combination within a column is
+    offered: if two of them match the control totals, the gate sees the tie and a person decides. With more than
+    MAX_TURNED groups only "all of them" is offered, and only when they all turned the same way. No smaller set can
+    then match the totals too, so there is no tie to miss.
+    """
+    out: list[F.Fix] = []
+    for col in ("channel", "category"):
+        named = [f.evidence for f in findings if f.detector == "sign_shift" and f.evidence["column"] == col]
+        flips = [F.make("flip_sign", **{col: e["value"]}) for e in named]
+        if len(flips) <= MAX_TURNED:
+            sets = [c for n in range(1, len(flips) + 1) for c in combinations(flips, n)]
+        else:
+            sets = [tuple(flips)] if len({e["now"] for e in named}) == 1 else []
+        out += [s[0] if len(s) == 1 else F.seq(*s) for s in sets]
+    return out
+
+
+def _flips(fix: F.Fix) -> bool:
+    return fix.action == "flip_sign" or any(_flips(st) for st in fix.p("steps", ()))
 
 
 def propose(findings: list[Finding], reload_ok: bool, channels: tuple = CHANNELS) -> tuple[list[F.Fix], F.Fix | None]:
@@ -52,6 +79,8 @@ def propose(findings: list[Finding], reload_ok: bool, channels: tuple = CHANNELS
                 c.append(F.make("rescale", factor=0.01, channel=e["channel"]))
             for ch in channels:
                 c.append(F.make("rescale", factor=0.01, channel=ch))
+        elif f.detector == "sign_shift":
+            c += _sign_fixes(findings)
         if default is None and f.detector in DEFAULT_FIX:
             a = DEFAULT_FIX[f.detector]
             match = [x for x in c if x.action == a]
@@ -61,13 +90,17 @@ def propose(findings: list[Finding], reload_ok: bool, channels: tuple = CHANNELS
     c = list(dict.fromkeys(c))
     # Partitions with more than one kind of alert may carry more than one error: offer compositions of
     # two auto-tier repairs with different actions (dedupe before rescale, rescale before reload is moot).
-    singles = [x for x in c if x.action not in ("none", "reload") and x.tier == "auto"]
+    singles = [x for x in c if x.action not in ("none", "reload") and x.tier == "auto" and not _flips(x)]
     if len({f.detector for f in findings}) >= 2:
         order = {"dedupe": 0, "dedupe_business": 1, "rescale": 2}
         for i, a in enumerate(singles):
             for b in singles[i + 1:]:
                 if a.action != b.action:
                     c.append(F.seq(*sorted((a, b), key=lambda x: order.get(x.action, 9))))
+        scaled = {None} | {f.evidence.get("channel") for f in findings if f.detector == "scale_shift"}
+        for s in singles:
+            if s.action != "rescale" or s.p("channel") in scaled:
+                c += [F.seq(s, *(fx.p("steps") or (fx,))) for fx in _sign_fixes(findings)]
     return c, default
 
 
@@ -241,6 +274,8 @@ def run(case: Case, granularity: str = "channel", retention_days: int = 14, reco
                          "correct": matches_truth(fixed, truth),
                          "monitors_quiet": mon.quiet(fixed, d) if len(fixed) else False,
                          "table_fingerprint": table_fingerprint(fixed) if inv else None})
+            if inv and _flips(fx) and not matches_to_the_cent(fixed, case.manifest, d):
+                rows[-1].update(tier="escalate", inexact=True)  # close is not proof of a turned sign
         records.append({"partition": p, "kinds": issue_kinds.get(p, ["false_alarm"]), "table_level": False,
                         "detectors": sorted({f.detector for f in fs}), "reload_ok": reload_ok,
                         "default": str(default) if default else None, "candidates": rows,

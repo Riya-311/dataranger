@@ -16,6 +16,8 @@ from scipy.stats import binom
 GRID = np.concatenate([[0.0], np.geomspace(1e-4, 0.5, 60)])
 
 
+NOT_ERRORS = ("false_alarm", "volume_spike", "big_ticket_day", "refund_reversals")  # alerts with nothing to fix
+
 RES = "residual"  # which evidence the verified policies read: "residual" (per channel) or "residual_partition"
 
 
@@ -125,7 +127,7 @@ def evaluate(records: list[dict], policy: str, lam: float | None = None, res: st
     recs = [r for r in records if not r["table_level"]]
     applied = [decide(r, policy, lam, res) for r in recs]
     harm = [loss(r, a) for r, a in zip(recs, applied)]
-    real = [any(k not in ("false_alarm", "volume_spike", "big_ticket_day") for k in r["kinds"]) for r in recs]
+    real = [any(k not in NOT_ERRORS for k in r["kinds"]) for r in recs]
     fixed_real = [a is not None and a["correct"] and x for a, x in zip(applied, real)]
     return {"incidents": len(recs), "auto_rate": float(np.mean([a is not None for a in applied])),
             "harm": float(np.mean(harm)), "harm_count": int(sum(harm)),
@@ -155,7 +157,7 @@ def evaluate_groups(records: list[dict], lams: dict) -> dict:
     recs = [r for r in records if not r["table_level"]]
     applied = [decide(r, "verified", lams.get(group_of(r), -1.0)) for r in recs]
     harm = [loss(r, a) for r, a in zip(recs, applied)]
-    real = [any(k not in ("false_alarm", "volume_spike", "big_ticket_day") for k in r["kinds"]) for r in recs]
+    real = [any(k not in NOT_ERRORS for k in r["kinds"]) for r in recs]
     fixed_real = [a is not None and a["correct"] and x for a, x in zip(applied, real)]
     return {"incidents": len(recs), "auto_rate": float(np.mean([a is not None for a in applied])),
             "harm": float(np.mean(harm)), "harm_count": int(sum(harm)),

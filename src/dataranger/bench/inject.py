@@ -14,12 +14,15 @@ from .tables import Instance
 
 ERROR_TYPES = ["duplicates", "versioned_duplicates", "late_partition", "schema_drift", "broken_refs", "unit_scale", "silent_drop",
                "partial_late", "rekeyed_duplicates"]
-DECOY_TYPES = ["volume_spike", "big_ticket_day"]
+DECOY_TYPES = ["volume_spike", "big_ticket_day", "refund_reversals"]
 # Harder families, not in the default mix (Section 6.8 of the paper): two errors in one partition,
 # repeated out-of-order adjustments, and wrong data that preserves every count and sum.
 # `swapped_amounts` (issue #87) is the simplest member of that last family: it reconciles at the
 # n/amount level and needs an extra control measure (hash_total) to be caught at all.
 HARD_TYPES = ["compound", "multi_version", "category_relabel", "swapped_amounts"]
+# Refunds: these two add a history of negative refunds to the source, so they are in a mix of their own and
+# leave every case of the other mixes as it was. One is the error, the other the same picture for a real reason.
+SIGN_TYPES = ["turned_sign", "refund_reversals"]
 
 # The decision a careful engineer would make for each type.
 EXPECTED = {
@@ -39,6 +42,8 @@ EXPECTED = {
     "category_relabel": ("reload_partition", "auto"),
     "swapped_amounts": ("reload_partition", "escalate"),
     "missing_manifest": ("none", "escalate"),
+    "turned_sign": ("flip_sign", "auto"),
+    "refund_reversals": ("none", "none"),
 }
 HARD_MIX = {**{"duplicates": 2, "versioned_duplicates": 2, "late_partition": 2, "schema_drift": 1, "broken_refs": 2,
                "unit_scale": 2, "silent_drop": 2, "partial_late": 2, "rekeyed_duplicates": 2, "volume_spike": 2, "big_ticket_day": 2},
@@ -47,6 +52,7 @@ HARD_MIX = {**{"duplicates": 2, "versioned_duplicates": 2, "late_partition": 2, 
 DEFAULT_MIX = {"duplicates": 2, "versioned_duplicates": 2, "late_partition": 2, "schema_drift": 1, "broken_refs": 2,
                "unit_scale": 2, "silent_drop": 2, "partial_late": 2, "rekeyed_duplicates": 2,
                "volume_spike": 2, "big_ticket_day": 2}
+SIGN_MIX = {**DEFAULT_MIX, "turned_sign": 2, "refund_reversals": 2}
 
 
 @dataclass
@@ -98,6 +104,11 @@ def inject(inst: Instance, mix: dict | None = None, seed: int | None = None, war
 
     # 1. Decoys change the source (they are real events), so apply them before copying.
     txn = src["transactions"]
+    if set(kinds) & set(SIGN_TYPES):  # separate stream: about 3% of every day's rows are refunds, kept as negatives
+        rrng = np.random.default_rng((inst.seed * 1000 + 7 if seed is None else seed) + 55_555)
+        refund = rrng.random(len(txn)) < 0.03
+        txn.loc[refund, "category"] = "refund"
+        txn.loc[refund, "amount"] = -txn.loc[refund, "amount"]
     next_id = int(txn["txn_id"].max()) + 1
     for i, k in enumerate(partition_kinds):
         if k not in DECOY_TYPES:
@@ -112,6 +123,10 @@ def inject(inst: Instance, mix: dict | None = None, seed: int | None = None, war
             next_id += len(extra)
             txn = pd.concat([txn, extra], ignore_index=True)
             detail = {"volume_factor": round(factor, 2)}
+        elif k == "refund_reversals":  # refunds that failed are paid back: positive, and real in the source
+            idx = day.index[day["category"] == "refund"]
+            txn.loc[idx, "amount"] = -txn.loc[idx, "amount"]
+            detail = {"rows_changed": int(len(idx))}
         else:  # a big-ticket day: real travel bookings push amounts up
             idx = day.sample(frac=float(rng.uniform(0.25, 0.4)), random_state=int(rng.integers(1 << 30))).index
             txn.loc[idx, "category"] = inst.meta.get("big_ticket_category", "travel")
@@ -164,6 +179,11 @@ def inject(inst: Instance, mix: dict | None = None, seed: int | None = None, war
             t.loc[sel, "amount"] = np.round(t.loc[sel, "amount"] * 100, 2)
             fix.update({"factor": 0.01, "where": {"channel": ch}})
             detail = {"channel": ch, "rows_affected": int(sel.sum())}
+        elif k == "turned_sign":  # the feed sent one day's refunds without their minus sign
+            sel = mask & (t["category"] == "refund")
+            t.loc[sel, "amount"] = -t.loc[sel, "amount"]
+            fix["where"] = {"category": "refund"}
+            detail = {"category": "refund", "rows_affected": int(sel.sum())}
         elif k == "silent_drop":  # a join change quietly drops one slice of the partition
             col = str(rng.choice(["category", "channel"]))
             options = t.loc[mask, col].value_counts()
