@@ -251,6 +251,7 @@ def _literal(text: str) -> str:
 
 
 EXTRAS = ("hash_total", "min_max")
+FLOATS = ("DOUBLE", "FLOAT")
 
 
 def control_totals(con: duckdb.DuckDBPyConnection, relation: str, date: str, segment: str, amount: str,
@@ -285,11 +286,15 @@ def control_totals(con: duckdb.DuckDBPyConnection, relation: str, date: str, seg
     star = con.execute(f"select count(*) from {relation} where cast({s} as varchar) = ?", [TOTAL]).fetchone()[0]
     if star:
         raise ValueError(f"{star} row(s) have {segment} {TOTAL!r}, which the control totals use for the whole day")
+    # Doubles are added with compensation: rounding over many rows can be off by more than a cent, and `patrol`
+    # compares these totals with an exact sum. In older DuckDB versions fsum turns an infinite amount into NaN.
+    kind = con.execute(f"describe select {a} from {relation}").fetchone()[1]
+    added = f"case when isfinite(sum({a})) then fsum({a}) else sum({a}) end" if kind in FLOATS else f"sum({a})"
     out = con.execute(f"""
         select cast({d} as date) as {d},
                case when grouping({s}) = 1 then '{TOTAL}' else cast({s} as varchar) end as {s},
                count(*) as n,
-               sum({a}) as amount
+               {added} as amount
         from {relation}
         group by grouping sets ((cast({d} as date)), (cast({d} as date), {s}))
         having grouping({s}) = 1 or {s} is not null

@@ -8,6 +8,7 @@ import pytest
 
 from dataranger.bench import generate, inject
 from dataranger.cli import main
+from dataranger.totals import control_totals
 
 
 def _case(p_stale=0.15):
@@ -105,6 +106,19 @@ def test_totals_refuses_rows_it_cannot_place(tmp_path, rows, message):
               "--date", "booked_at", "--segment", "pay channel", "--amount", "value"])
     assert message in str(e.value)
     assert not (tmp_path / "t.csv").exists()
+
+
+@pytest.mark.parametrize("kind, amounts, total", [
+    ("double", ["3e12", *["0.01"] * 35, "-120e9", "-80e9"], 2_800_000_000_000.35),
+    ("double", ["1", "'inf'", "2"], float("inf")),
+    ("decimal(18,2)", ["0.10", "0.20"], 0.3),
+    ("integer", ["1", "2"], 3),
+])
+def test_amounts_are_added_without_losing_a_cent(kind, amounts, total):
+    con = duckdb.connect()
+    rows = ", ".join(f"(date '2026-10-01', 'sale', {a}::{kind})" for a in amounts)
+    con.execute(f"create table t as select * from (values {rows}) as t(d, s, a)")
+    assert control_totals(con, "t", "d", "s", "a")["amount"].tolist() == [total, total]
 
 
 def test_totals_names_a_missing_column(tmp_path):

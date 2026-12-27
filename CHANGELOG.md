@@ -4,6 +4,8 @@
 
 - **Refunds that arrive without their minus sign are now named and can be corrected.** When a segment or category that is nearly always negative (or positive) turns on one day, the patrol reports `sign_shift` and tries `flip_sign` on that group, alone and together with its other repairs. It is applied only when every control total then matches to the cent; two groups that explain the gap equally well go to a person with both shown. Before, a turned segment was reported as `scale_shift`, and with whole-day totals only, small refunds could be divided by 100 and written as `auto-fixed`. See [Refunds that arrive with the wrong sign](docs/guide.md#refunds-that-arrive-with-the-wrong-sign).
 
+- **`totals` adds amounts stored as doubles without losing a cent** (#308). Rounding over many rows next to a very large amount could move a published total by most of a cent, so a day that was a cent short could match it. Totals of a DuckDB table or a file are now added with compensation. Decimal and whole-number columns were already exact.
+
 ## 0.10.0 (2026-12-26)
 
 Two fixes to what the patrol reports and writes, plus new sources and outputs from outside contributors.

@@ -8,6 +8,7 @@ correct fix may leave a small residual.
 from __future__ import annotations
 
 import hashlib
+import math
 
 import pandas as pd
 
@@ -120,11 +121,15 @@ def matches_to_the_cent(part: pd.DataFrame, manifest: pd.DataFrame, d) -> bool:
 
     def same(a, b) -> bool:  # False when either side is missing
         a, b = float(a), float(b)
-        # the extra room only absorbs float noise at exactly half a cent
-        return abs(a - b) <= 0.005 + 1e-14 * max(abs(a), abs(b), 1.0)
+        noise = 4 * math.ulp(max(abs(a), abs(b)))  # so that exactly half a cent still matches
+        # Past about four trillion a double is too coarse to tell a cent, and nothing is proven.
+        return noise <= 0.002 and abs(a - b) <= 0.005 + noise
+
+    def total(rows) -> float:  # exact, because rounding while adding many rows can hide a cent
+        return math.fsum(rows["amount"].dropna())
 
     tot = m[m["channel"] == "*"].iloc[0]
-    ok = len(part) == tot["n"] and same(part["amount"].sum(), tot["amount"])
+    ok = len(part) == tot["n"] and same(total(part), tot["amount"])
     for col in tot.index:
         if pd.isna(tot[col]):
             continue
@@ -141,7 +146,7 @@ def matches_to_the_cent(part: pd.DataFrame, manifest: pd.DataFrame, d) -> bool:
         # allow; when they allow none, the only total that can match is an empty one.
         name = str(r["channel"])
         readings = [part[on] for on in (names == name, pairs == name) if on.any()] or [part.iloc[:0]]
-        ok = ok and all(len(seg) == r["n"] and same(seg["amount"].sum(), r["amount"]) for seg in readings)
+        ok = ok and all(len(seg) == r["n"] and same(total(seg), r["amount"]) for seg in readings)
     return bool(ok)
 
 

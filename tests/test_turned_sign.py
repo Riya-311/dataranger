@@ -217,6 +217,48 @@ def test_the_gap_is_not_rounded_before_it_is_compared(tmp_path, first_sale, deci
         assert written == _amounts(bad)
 
 
+@pytest.mark.parametrize("scale, extra, decision", [
+    (10**9, 0.0, "auto-fixed"), (10**9, 0.004, "auto-fixed"), (10**9, 0.01, "escalate"),  # 950 billion
+    (4 * 10**9, 0.0, "auto-fixed"), (4 * 10**9, 0.01, "escalate"),                        # 3.8 trillion
+    (10**10, 0.0, "escalate"),                                                            # too large to tell a cent
+])
+def test_a_cent_is_not_lost_in_very_large_totals(tmp_path, scale, extra, decision):
+    day = [(k, a * scale) for k, a in SALES + REFUNDS]
+    bad = [("sale", day[0][1] + extra), *_turn(day, "refund")[1:]]
+    _, record, written = _case(tmp_path, day, bad, whole_day=True)
+    assert record["decision"] == decision
+    if decision == "escalate":
+        assert written == _amounts(bad)
+
+
+def test_a_cent_is_not_lost_while_adding_many_rows():
+    """Added one after the other, 0.1 a hundred thousand times next to 3 trillion is off by dollars."""
+    amounts = [3e12] + [0.1] * 100_000
+    part = pd.DataFrame([[i, 1, BAD, "sale", "all", a] for i, a in enumerate(amounts)], columns=COLUMNS)
+    totals = lambda amount: pd.DataFrame([{"txn_date": BAD, "channel": "*", "n": len(part), "amount": amount}])
+    assert matches_to_the_cent(part, totals(3_000_000_010_000.0), BAD)
+    assert not matches_to_the_cent(part, totals(3_000_000_010_000.01), BAD)
+
+
+# 3 trillion, 35 sales of a cent and two refunds. Added one after the other, the sales and the day drift by most of a cent.
+LONG_DAY = [("sale", 3e12), *[("sale", 0.01)] * 35, ("refund", -120e9), ("refund", -80e9)]
+
+
+@pytest.mark.parametrize("whole_day", [False, True])
+def test_totals_of_many_rows_prove_a_turned_sign(tmp_path, whole_day):
+    _, record, written = _case(tmp_path, LONG_DAY, _turn(LONG_DAY, "refund"), whole_day=whole_day)
+    assert (record["decision"], record["applied"]) == ("auto-fixed", "flip_sign(channel=refund)")
+    assert [float(a) for a in written] == [a for _, a in LONG_DAY]
+
+
+@pytest.mark.parametrize("whole_day", [False, True])
+def test_totals_of_many_rows_do_not_hide_a_missing_cent(tmp_path, whole_day):
+    bad = [("sale", 3e12 - 0.01), *_turn(LONG_DAY, "refund")[1:]]
+    _, record, written = _case(tmp_path, LONG_DAY, bad, whole_day=whole_day)
+    assert record["decision"] == "escalate"
+    assert [float(a) for a in written] == [a for _, a in bad]
+
+
 def _in_eu(table):
     return table.assign(channel="EU/" + table["channel"])
 
