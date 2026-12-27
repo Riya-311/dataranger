@@ -51,6 +51,8 @@ def print_summary(res, out, json_output=False, metadata_report=None, quiet=False
                   "report": str(Path(out) / "dashboard.html")}
         if n["still open"]:
             payload["still_open"] = n["still open"]
+        if getattr(res, "left_alone_gaps", None):
+            payload["left_alone_gaps"] = res.left_alone_gaps
         if metadata_report is not None:
             payload["metadata"] = metadata_report.to_dict()
         held = [r for r in res.incidents if r.get("restricted_by")]
@@ -70,6 +72,9 @@ def print_summary(res, out, json_output=False, metadata_report=None, quiet=False
     still_open = f", {n['still open']} still waiting on late data" if n["still open"] else ""
     print(f"{len(res.incidents)} incidents: {n['auto-fixed']} fixed, {n['no action needed']} checked and left alone, "
           f"{n['escalate']} for you{still_open}. Report: {out}/dashboard.html")
+    from .summary import left_alone_lines
+    for line in left_alone_lines(res):
+        print(line)
     held = sum(bool(r.get("restricted_by")) for r in res.incidents)
     if held:
         print(f"{held} proven fix{'es were' if held != 1 else ' was'} held for a person by your playbook.")

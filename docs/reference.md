@@ -54,6 +54,21 @@ By default, `patrol` writes its outputs to `dataranger-report/` and `demo` write
 
 Pass `--summary-md FILE` to `dataranger patrol` to append a concise Markdown summary (for example, `$GITHUB_STEP_SUMMARY` in GitHub Actions) alongside the report folder.
 
+### Days left alone that differ from the source
+
+A day within the [certified threshold](glossary.md#certified-threshold) is left alone even when it does not match the source exactly. The terminal summary and the Markdown summary then say how much is open, for example:
+
+```text
+1 day left alone is 10 rows and 1,000.00 short of the source.
+```
+
+- Days that are short and days that are over are never set off against each other: each direction has its own line. A day with fewer rows but a higher amount appears in both.
+- `--json` lists each such day under `left_alone_gaps`, with `partition`, `rows` and `amount` as loaded minus source, so a negative number is short. The key is absent when every day left alone matches.
+- The amount is unknown (`null`) when the day's control total is blank, or when the table may hold more than one currency. A currency is recognised by a text column named like `currency`, `order_currency` or `ccy`; nested values in it, such as `{"code": "EUR"}` in JSONL, are not compared, so the amount is unknown. Warehouse sources read only the mapped columns, so there it must be the segment or category.
+- The figures compare whole-day totals. Rows that only moved from one segment to another do not show.
+
+This changes no decision and no exit code, and `--quiet` still prints nothing when no incident needs a person.
+
 ### JUnit XML report (`--junit-out`)
 
 Pass `--junit-out FILE` to `dataranger patrol` to write a JUnit XML report to that file, for CI systems that show test results. The file holds one test case per incident: a failure when an incident needs a person, a pass when it was fixed or checked and left alone, and a skipped case when it is still waiting on late data. A clean patrol writes one passing case. The option does not change the exit code.

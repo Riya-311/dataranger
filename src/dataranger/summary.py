@@ -1,6 +1,7 @@
 """Short patrol summaries for CI job summaries, pull request comments, chat and JUnit reports."""
 from __future__ import annotations
 
+import math
 import re
 import xml.etree.ElementTree as ET
 
@@ -11,6 +12,29 @@ _INVALID_XML = re.compile(r"[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd]")
 
 def _xml_text(value) -> str:
     return _INVALID_XML.sub("", "" if value is None else str(value))
+
+
+def left_alone_lines(res) -> list[str]:
+    """How far the days that were left alone still are from the source, in words; nothing when they all match.
+
+    Days that are short and days that are over never cancel out: each direction has its own line. An amount that is
+    not known is said to be unknown, not counted as nothing."""
+    gaps = getattr(res, "left_alone_gaps", [])
+    lines = []
+    for sign, where in ((-1, "short of"), (1, "over")):
+        off = [(max(sign * g["rows"], 0), max(sign * (g["amount"] or 0.0), 0.0)) for g in gaps]
+        off = [(rows, amount) for rows, amount in off if rows or amount]
+        if not off:
+            continue
+        rows, amount = sum(o[0] for o in off), math.fsum(o[1] for o in off)
+        what = ([f"{rows:,} row{'s' if rows != 1 else ''}"] if rows else []) + ([f"{amount:,.2f}"] if amount else [])
+        lines.append(f"{len(off)} day{'s' if len(off) != 1 else ''} left alone {'are' if len(off) != 1 else 'is'} "
+                     f"{' and '.join(what)} {where} the source.")
+    unknown = sum(g["amount"] is None for g in gaps)
+    if unknown:
+        lines.append(f"The difference in amount is unknown for {unknown} day{'s' if unknown != 1 else ''} left alone: "
+                     "the control total is blank, or the table may hold more than one currency.")
+    return lines
 
 
 def junit(res, table: str) -> str:
@@ -73,6 +97,9 @@ def markdown(res, table: str, report: str | None = None, limit: int = 20) -> str
         f"{counts['auto-fixed']} fix proven safe, {counts['no action needed']} checked and left alone, "
         f"**{counts['escalate']} need a person**{still_open}.",
     ]
+    left_alone = left_alone_lines(res)
+    if left_alone:
+        lines += ["", " ".join(left_alone)]
     escalated = [r for r in res.incidents if r["decision"] == "escalate"]
     if escalated:
         with_runbooks = any("runbooks" in r for r in escalated)  # the patrol ran with --runbooks
