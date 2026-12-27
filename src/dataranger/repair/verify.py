@@ -66,8 +66,49 @@ def distinct_count(df: pd.DataFrame, col: str) -> int:
     return int(df[col].nunique()) if col in df.columns and len(df) else 0
 
 
+def _rows_of(part: pd.DataFrame, segment: str) -> pd.DataFrame:
+    """The rows one control total covers: the whole day (`*`), a channel, or a `channel/category` pair."""
+    if segment == "*":
+        return part
+    names = part["channel"].astype(str)
+    return part[names == segment] if "/" not in segment else part[names + "/" + part["category"].astype(str) == segment]
+
+
+def _had_amounts(tot: pd.Series) -> bool:
+    """True when the day's published smallest or largest amount shows that the source held at least one amount."""
+    return any(col in tot.index and pd.notna(tot[col]) for col in ("min_amount", "max_amount"))
+
+
+def unusable_totals(part: pd.DataFrame, manifest: pd.DataFrame, d, granularity: str = "channel") -> list[str]:
+    """The control totals of day `d` that cannot prove anything because they are blank or infinite, in words.
+
+    A blank total still agrees with nothing at all: SQL adds up no amounts to NULL, so a blank amount is right when
+    none of its rows holds an amount (and the day has no published smallest or largest one), and a blank count when
+    there are no rows. An optional measure may be blank (then it is not published for that day), but not infinite."""
+    out = []
+    for _, tot in manifest[manifest["txn_date"] == d].iterrows():
+        segment = str(tot["channel"])
+        if segment != "*" and (granularity == "partition" or ("/" in segment and granularity == "channel")):
+            continue  # `residual` does not read this row
+        where = "the whole day" if segment == "*" else segment
+        for col, what in (("n", "row count"), ("amount", "amount")):
+            if math.isfinite(tot[col]):
+                continue
+            rows = _rows_of(part, segment)
+            if pd.isna(tot[col]) and not (len(rows) if col == "n" else rows["amount"].notna().any() or _had_amounts(tot)):
+                continue
+            out.append(f"the {what} for {where} is {'blank or not a number' if pd.isna(tot[col]) else 'infinite'}")
+        if segment == "*":
+            out += [f"{col} is infinite" for col in tot.index
+                    if (col in ("hash_total", "min_amount", "max_amount") or str(col).startswith("distinct_"))
+                    and pd.notna(tot[col]) and not math.isfinite(tot[col])]
+    return out
+
+
 def residual(part: pd.DataFrame, manifest: pd.DataFrame, d, granularity: str = "channel") -> float:
-    """Largest relative gap between the partition and its control totals (0 = exact match).
+    """Largest relative gap between the partition and its control totals (0 = exact match, infinite = no proof).
+
+    A day with a blank or infinite total has no proof, like a day without totals (see `unusable_totals`).
 
     Beyond `n` and `amount`, if the control totals carry any of the optional extra measures from
     issue #87 -- `hash_total`, `min_amount`, `max_amount`, or a `distinct_<column>` count -- each
@@ -77,17 +118,22 @@ def residual(part: pd.DataFrame, manifest: pd.DataFrame, d, granularity: str = "
     m = manifest[manifest["txn_date"] == d]
     if m.empty:
         return float("inf")
+    if unusable_totals(part, manifest, d, granularity):
+        return float("inf")
+    m = m.fillna({"n": 0, "amount": 0.0})  # the blanks that are left stand for no rows and no amounts
     gaps = []
     tot = m[m["channel"] == "*"].iloc[0]
     gaps.append(abs(len(part) - tot["n"]) / max(tot["n"], 1))
     gaps.append(abs(part["amount"].sum() - tot["amount"]) / max(abs(tot["amount"]), 1.0))
     if "hash_total" in tot.index and pd.notna(tot["hash_total"]):
         gaps.append(_hash_gap(part, tot))
-    if len(part):
+    if part["amount"].notna().any():
         if "min_amount" in tot.index and pd.notna(tot["min_amount"]):
             gaps.append(abs(part["amount"].min() - tot["min_amount"]) / max(abs(tot["min_amount"]), 1.0))
         if "max_amount" in tot.index and pd.notna(tot["max_amount"]):
             gaps.append(abs(part["amount"].max() - tot["max_amount"]) / max(abs(tot["max_amount"]), 1.0))
+    elif _had_amounts(tot):  # every amount was lost, also when a sale and its refund add up to nothing
+        gaps.append(1.0)
     for col in tot.index:
         if col.startswith("distinct_") and pd.notna(tot[col]):
             key_col = col[len("distinct_"):]
@@ -107,7 +153,8 @@ def residual(part: pd.DataFrame, manifest: pd.DataFrame, d, granularity: str = "
             o = obs.loc[r["channel"]] if r["channel"] in obs.index else pd.Series({"n": 0, "amount": 0.0})
             gaps.append(abs(o["n"] - r["n"]) / max(r["n"], 1))
             gaps.append(abs(o["amount"] - r["amount"]) / max(abs(r["amount"]), 1.0))
-    return float(max(gaps))
+    # max() can pass over a gap that is not a number (infinite amounts on both sides of a sum): that is no match.
+    return float("inf") if any(math.isnan(g) for g in gaps) else float(max(gaps))
 
 
 def matches_to_the_cent(part: pd.DataFrame, manifest: pd.DataFrame, d) -> bool:

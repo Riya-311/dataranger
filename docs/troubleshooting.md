@@ -76,6 +76,8 @@ partition,problems,decision,action,tier,residual
 
 **What it means.** DataRanger verifies every candidate fix against the source's control totals (`n` and `amount` per date and segment, plus `*` for the whole day). Without a control-totals row for a date, no fix can be verified, so the residual is infinite (`inf`) and the partition is escalated to a person.
 
+The same happens when `n` or `amount` is blank or infinite for the whole day or for one of its segments: the dashboard and `held_for` in `audit.jsonl` name the total. A blank amount is accepted only when none of the rows it covers holds an amount, and a blank count only when there are no such rows.
+
 **How to fix it.** Generate control totals from your upstream or raw table using `dataranger totals` with the same column flags, then pass the result to `patrol`:
 
 ```bash

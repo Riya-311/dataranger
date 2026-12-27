@@ -36,7 +36,7 @@ def select(rec: dict, res: str | None = None, *, detect_ties: bool = True) -> di
     if not cands:
         return None
     best = min(cands, key=lambda c: (round(c[res], 9), c["changed"], c["action"] != "none"))
-    if not detect_ties:
+    if not detect_ties or best[res] == float("inf"):  # fixes that could not be checked do not tie: none matches
         return best
     best_r = round(best[res], 9)
     tied = [c for c in cands if c.get("invariants", True) and round(c[res], 9) == best_r]

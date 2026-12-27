@@ -212,7 +212,7 @@ function list(){const ul=document.getElementById('list');const q=(document.getEl
  })}
 
 function why(r){const c=r.chosen;const ctx=r.context||{};
- if(r.k==='open')return`This partition is short of the source's control totals by ${pct(ctx.gap)}, but it is still inside the lateness window (${ctx.lateness_days} day${ctx.lateness_days===1?'':'s'}), so it may just be waiting on records that haven't arrived yet. It will be checked again on the next patrol.`;
+ if(r.k==='open')return`This partition is short of the source's control totals${ctx.gap==null?'':` by ${pct(ctx.gap)}`}, but it is still inside the lateness window (${ctx.lateness_days} day${ctx.lateness_days===1?'':'s'}), so it may just be waiting on records that haven't arrived yet. It will be checked again on the next patrol.`;
  if(r.table_level)return'A column was renamed or changed type upstream. Schema changes always go to a person.';
  if(r.deletion_check&&r.deletion_check.scope!=='IN_SCOPE'&&c)return`"${fixName(c.fix)}" matches the source's control totals within ${pct(c.residual)}, so it would have run on its own. ${r.deletion_check.scope==='OUT_OF_SCOPE'?`It would remove ${esc((r.deletion_check.unauthorized_deletions||[]).join(", "))}, which ${(r.deletion_check.unauthorized_deletions||[]).length===1?"is":"are"} not on your allowed-deletions list`:"Your input row IDs cannot show which rows it would remove"}, so a person decides.`;
  if(r.restricted_by&&c)return`"${fixName(c.fix)}" matches the source's control totals within ${pct(c.residual)}, so it would have run on its own. Your playbook holds it for a person: ${esc(r.restricted_by.rule)}.`;
@@ -220,6 +220,7 @@ function why(r){const c=r.chosen;const ctx=r.context||{};
  if(r.k==='benign')return`The data already matches the source within ${pct(c.residual)}. The alert reflects a real event or a slightly stale control total.`;
  if(c&&c.ambiguous_tie)return`${c.tie_candidates.length} fixes all match the source's control totals equally well, but they leave the data in different states. DataRanger can't tell which is right from the totals alone, so a person picks.`;
  if(!c)return'No fix could be proposed for this alert.';
+ if(!isFinite(c.residual)&&r.held_for)return`${esc(r.held_for.charAt(0).toUpperCase()+r.held_for.slice(1))}. No fix can be checked, so a person decides.`;
  if(!isFinite(c.residual))return`Every fix DataRanger could try would still leave duplicate keys, unknown customers or an empty partition.`;
  if(c.inexact)return`The best-supported fix, "${fixName(c.fix).toLowerCase()}", still differs from the source by ${pct(c.residual)}. A turned sign is corrected only when every control total matches to the cent, so a person decides.`;
  if(c.tier!=='auto')return`The best-supported fix, "${fixName(c.fix).toLowerCase()}", deletes data or changes its meaning, so a person decides.`;

@@ -18,7 +18,7 @@ from datetime import date
 
 import pandas as pd
 
-from ..repair.verify import residual, table_fingerprint
+from ..repair.verify import residual, table_fingerprint, unusable_totals
 from . import sql
 from .snowflake import _first_line, _frame, connect
 
@@ -294,7 +294,9 @@ def verify_clone(clone: str, manifest_table: str, mapping, days, lam: float, fix
             part = part_all[part_all["txn_date"] == day]
             gap = residual(part, man, day, "channel")
             reason = None
-            if gap == float("inf"):
+            if unusable := unusable_totals(part, man, day):
+                reason = f"the control totals cannot prove this day: {'; '.join(unusable)}"
+            elif gap == float("inf"):
                 reason = "no control totals for this day"
             elif part[list(INTERNAL)].isna().any().any():
                 reason = "a mapped column holds a missing value"

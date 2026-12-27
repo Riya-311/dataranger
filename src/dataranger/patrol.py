@@ -28,7 +28,7 @@ from .connectors import sql
 from .repair import fixes as F
 from .repair.agent import run
 from .repair.gate import select
-from .repair.verify import residual
+from .repair.verify import residual, unusable_totals
 
 # Threshold calibrated on the DQ-Repair benchmark for alpha = 1% (per-channel control totals).
 # Recalibrate on your own labeled decisions with `dataranger calibrate` as soon as you have them.
@@ -169,6 +169,8 @@ class Mapping:
         man = manifest.rename(columns=names).copy()
         man["txn_date"] = pd.to_datetime(man["txn_date"]).dt.date
         man["channel"] = _segment_text(man["channel"])
+        for c in ("n", "amount"):  # a column with no value at all is read as text; what is no number counts as blank
+            man[c] = pd.to_numeric(man[c], errors="coerce").astype(float)
         return man
 
     def to_user(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -256,6 +258,13 @@ def patrol(facts: pd.DataFrame, refs: pd.DataFrame, manifest: pd.DataFrame, mapp
         if r["table_level"]:
             continue
         c = select(r, detect_ties=detect_ties)
+        d = pd.Timestamp(r["partition"]).date()
+        unusable = unusable_totals(t[t["txn_date"] == d], man, d) or unusable_totals(src[src["txn_date"] == d], man, d)
+        if unusable:
+            more = f" (and {len(unusable) - 3} more)" if len(unusable) > 3 else ""
+            r["held_for"] = f"the control totals cannot prove this day: {'; '.join(unusable[:3])}{more}"
+            r["chosen"] = c
+            continue
         if c and "volume_drop" in r["detectors"] and c["action"] != "reload":
             # Totals that are short along with the table agree with it and prove nothing: a person decides.
             r["held_for"] = "the day is far below its usual volume and no fix brings the rows back"
@@ -267,7 +276,6 @@ def patrol(facts: pd.DataFrame, refs: pd.DataFrame, manifest: pd.DataFrame, mapp
             r["decision"] = "no action needed" if c["action"] == "none" else "auto-fixed"
             r["applied"] = c["fix"]
             if c["action"] != "none":
-                d = pd.Timestamp(r["partition"]).date()
                 part = fixed[fixed["txn_date"] == d]
                 sp = src[src["txn_date"] == d] if len(src) else None
                 new = F.apply(proposed[r["partition"], c["fix"]], part, sp, cust)

@@ -151,6 +151,11 @@ class Monitors:
         return True
 
 
+def _count(n) -> int | None:
+    """A row count from the control totals, or None when it is blank or infinite."""
+    return int(n) if np.isfinite(n) else None
+
+
 def context(part: pd.DataFrame, d, fs: list[Finding], manifest: pd.DataFrame, mon: "Monitors", reload_ok: bool) -> dict:
     """What an operator (or an LLM) sees about one incident: the alerts and the numbers behind them."""
     m = manifest[manifest["txn_date"] == d].set_index("channel")
@@ -158,14 +163,14 @@ def context(part: pd.DataFrame, d, fs: list[Finding], manifest: pd.DataFrame, mo
     ch = {}
     for c in sorted(set(m.index) - {"*"} | set(part["channel"].dropna())):
         g = part[part["channel"] == c]
-        ch[c] = {"rows": int(len(g)), "source_rows": int(m.at[c, "n"]) if c in m.index else 0,
+        ch[c] = {"rows": int(len(g)), "source_rows": _count(m.at[c, "n"]) if c in m.index else 0,
                  "amount": round(float(g["amount"].sum()), 2),
                  "source_amount": round(float(m.at[c, "amount"]), 2) if c in m.index else 0.0,
                  "median_amount": round(float(g["amount"].median()), 2) if len(g) else None,
                  "usual_median_amount": round(float(mon.med.get(c, float("nan"))), 2)}
     return {"date": pd.Timestamp(d).date().isoformat(), "weekday": pd.Timestamp(d).day_name(),
             "rows": int(len(part)), "typical_rows_for_weekday": int(round(float(np.exp(usual[0])))) if usual else None,
-            "source_rows": int(m.at["*", "n"]) if "*" in m.index else None,
+            "source_rows": _count(m.at["*", "n"]) if "*" in m.index else None,
             "duplicate_keys": int(part["txn_id"].duplicated().sum()),
             "duplicate_business_rows": int(part.duplicated(subset=["customer_id", "amount", "category", "channel"]).sum()),
             "unknown_customers": int((~part["customer_id"].isin(mon.cust)).sum()),
@@ -176,7 +181,7 @@ def context(part: pd.DataFrame, d, fs: list[Finding], manifest: pd.DataFrame, mo
 def _is_shortfall(part: pd.DataFrame, manifest: pd.DataFrame, d) -> bool:
     """True when the partition has fewer rows than the source's control totals say (not a surplus)."""
     tot = manifest[(manifest["txn_date"] == d) & (manifest["channel"] == "*")]
-    return bool(len(tot)) and len(part) < tot.iloc[0]["n"]
+    return bool(len(tot)) and len(part) < tot.iloc[0]["n"] < float("inf")
 
 
 def run(case: Case, granularity: str = "channel", retention_days: int = 14, reconcile: bool = True,
@@ -287,7 +292,7 @@ def run(case: Case, granularity: str = "channel", retention_days: int = 14, reco
         d = pd.Timestamp(p).date()
         part = t[t["txn_date"] == d]
         m = case.manifest[(case.manifest["txn_date"] == d) & (case.manifest["channel"] == "*")]
-        src_rows = int(m.iloc[0]["n"]) if len(m) else None
+        src_rows = _count(m.iloc[0]["n"]) if len(m) else None
         records.append({"partition": p, "kinds": issue_kinds.get(p, ["late_open"]), "table_level": False,
                         "detectors": ["late_open"], "late_open": True, "reload_ok": False,
                         "default": None, "candidates": [], "llm": None,

@@ -6,6 +6,8 @@
 
 - **`totals` adds amounts stored as doubles without losing a cent** (#308). Rounding over many rows next to a very large amount could move a published total by most of a cent, so a day that was a cent short could match it. Totals of a DuckDB table or a file are now added with compensation. Decimal and whole-number columns were already exact.
 
+- **A control total that is blank or infinite no longer counts as a match.** A day loaded with doubled amounts raised no incident when its control amount was blank, and a repair on such a day could run on its own. The day now goes to a person, and the audit log, the dashboard and the JUnit report say which total is missing. A blank row count no longer stops the patrol, and a Snowflake clone is not verified against such a total. A blank amount still agrees with rows that hold no amount, as `totals` writes it for them, and a blank optional measure is still not checked. A day that lost every amount no longer passes because its sales and refunds add up to nothing, when the control totals hold a smallest or largest amount.
+
 ## 0.10.0 (2026-12-26)
 
 Two fixes to what the patrol reports and writes, plus new sources and outputs from outside contributors.
