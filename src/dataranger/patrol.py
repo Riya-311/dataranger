@@ -345,6 +345,8 @@ def patrol(facts: pd.DataFrame, refs: pd.DataFrame, manifest: pd.DataFrame, mapp
                         r["row_trace"] = _trace(part, new)
                     fixed = pd.concat([fixed[fixed["txn_date"] != d], new], ignore_index=True)
         r["chosen"] = c
+    # A day that matches the source and was flagged only for rows that look alike without an amount is no incident.
+    recs = [r for r in recs if not (r.pop("only_look_alikes", False) and r["decision"] == "no action needed")]
     order = ["txn_date", "txn_id"] + ([ROW_ID] if ROW_ID in fixed.columns else [])
     return PatrolResult(recs, mapping.to_user(fixed.sort_values(order, ignore_index=True)),
                         days=[d.isoformat() for d in days], lam=lam, rows=len(t),
@@ -406,6 +408,7 @@ def _restricted(restrictions, table, day, rec, before: pd.DataFrame, after: pd.D
 def write_outputs(res: PatrolResult, out: Path, title: str = "DataRanger patrol report", table: str = "transactions",
                   metadata_report=None) -> None:
     from .report import render
+    from .summary import empty_amounts
     out.mkdir(parents=True, exist_ok=True)
     if metadata_report is not None:
         pd.DataFrame(metadata_report.to_rows()).to_csv(out / "metadata.csv", index=False)
@@ -428,6 +431,10 @@ def write_outputs(res: PatrolResult, out: Path, title: str = "DataRanger patrol 
         for row, r in zip(rows, res.incidents):
             row["runbook"] = label(r["runbooks"][0]) if r.get("runbooks") else None
         columns.append("runbook")
+    if any(empty_amounts(r) for r in res.incidents):  # only when a day that misses its totals has empty amounts
+        for row, r in zip(rows, res.incidents):
+            row["details"] = empty_amounts(r)
+        columns.append("details")
     pd.DataFrame(rows, columns=columns).to_csv(out / "incidents.csv", index=False)
     if res.fixed_table is not None:
         res.fixed_table.to_csv(out / "fixed_version.csv", index=False)

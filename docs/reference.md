@@ -45,7 +45,7 @@ By default, `patrol` writes its outputs to `dataranger-report/` and `demo` write
 | --- | --- | --- |
 | `dashboard.html` | Always (`patrol`, `demo`) | Self-contained HTML morning report showing detected incidents, candidate repairs, verification against control totals, and escalations. |
 | `audit.jsonl` | Always (`patrol`, `demo`) | One JSON line per incident with evidence, candidate fixes, and the chosen decision. Used by `dataranger calibrate --audit` and MCP inspection tools. |
-| `incidents.csv` | Always (`patrol`, `demo`) | One row per incident for spreadsheets and scripts. Columns: `partition`, `problems`, `decision`, `action`, `tier`, `residual`, plus `runbook` when `--runbooks` is passed. Whole-table incidents use `(whole table)` as `partition`. |
+| `incidents.csv` | Always (`patrol`, `demo`) | One row per incident for spreadsheets and scripts. Columns: `partition`, `problems`, `decision`, `action`, `tier`, `residual`, plus `runbook` when `--runbooks` is passed and `details` when a day has [empty amounts](#days-with-empty-amounts). Whole-table incidents use `(whole table)` as `partition`. |
 | `fixed_version.csv` | When a verified fix is produced | A copy of the table with verified repairs applied, for review or downstream loading. |
 | `metadata.csv` | When metadata checks run | Column-level metadata/definition coverage and check results. |
 | `resolutions.jsonl` | Appended by `dataranger note` | One JSON line per recorded human resolution (`partition`, `decision`, `checked`, `timestamp`). |
@@ -68,6 +68,23 @@ A day within the [certified threshold](glossary.md#certified-threshold) is left 
 - The figures compare whole-day totals. Rows that only moved from one segment to another do not show.
 
 This changes no decision and no exit code, and `--quiet` still prints nothing when no incident needs a person.
+
+### Days with empty amounts
+
+When a day does not match its control totals and some of its rows have no amount, the report says so next to `reconcile_gap`, for example:
+
+```text
+4 of 16 rows have no amount
+```
+
+- The dashboard, the Markdown summary and the JUnit report of a day that needs a person show it beside the problem. `incidents.csv` gets a last column, `details`, only when at least one day has such rows.
+- In `audit.jsonl`, the `reconcile_gap` entry under `context.alerts` carries the count as `rows_without_amount`. The key is absent when every row has an amount.
+- A zero is an amount. An amount column that holds text, such as `n/a` or a single space, is still refused before the patrol starts.
+- The count is a fact about the loaded rows. It does not say whether the source has empty amounts too.
+
+Rows with no amount that share a customer, day, segment and category look alike, but `duplicate_rows` counts them only when the day has more rows than its control totals, in total or in a segment. The alert also stays when an automatic repair fits the day best, or when the day has no usable row count. Rows sent again under the same key are reported as `duplicate_keys` either way.
+
+This changes no decision: the same fixes are tried and compared as before.
 
 ### JUnit XML report (`--junit-out`)
 

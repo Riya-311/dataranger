@@ -142,6 +142,11 @@ const fixName = fx=>String(fx??'').split(' then ').map((s,i)=>{const n=stepName(
 const esc = t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pct = r=>r===null||r===undefined?'n/a':(!isFinite(r)?'breaks a rule':(r*100).toFixed(r<0.001?3:2)+'%');
 const fmtDate = s=>s?new Date(s+'T00:00:00').toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'}):'Whole table';
+// The same words as `empty_amounts` in summary.py: "4 of 16 rows have no amount".
+function emptyAmounts(r){const ctx=r.context||{}, a=(ctx.alerts||[]).find(x=>x.rows_without_amount);if(!a)return'';
+ const n=a.rows_without_amount, num=x=>x.toLocaleString('en-US');
+ return `${num(n)} of ${num(ctx.rows)} row${ctx.rows===1?'':'s'} ${n===1?'has':'have'} no amount`}
+const alertName = (r,a)=>{const e=a==='reconcile_gap'?emptyAmounts(r):'';return (ALERT[a]||a)+(e?`: ${e}`:'')};
 const inc = D.incidents.map((r,i)=>({...r,i,k:KIND[r.decision]||'escalate',state:null}));
 // The embedded notebook preview has no report address to share.
 const shareable = ['file:','http:','https:'].includes(window.location.protocol);
@@ -165,7 +170,7 @@ function trail(){const days=D.meta.days, el=document.getElementById('path'), byD
  document.getElementById('t0').textContent=fmtDate(days[0]);document.getElementById('t1').textContent=fmtDate(days[days.length-1])}
 
 function hay(r){const ctx=r.context||{};
- const dets=(r.detectors||['schema_contract']).flatMap(a=>[a,ALERT[a]||a]);
+ const dets=(r.detectors||['schema_contract']).flatMap(a=>[a,alertName(r,a)]);
  const segs=[r.segment,r.channel,r.category];
  (ctx.alerts||[]).forEach(a=>segs.push(a.channel,a.segment,a.value));
  Object.entries(ctx.channels||{}).forEach(([k,v])=>{if(v&&(v.rows!==v.source_rows||Math.abs((v.amount??0)-(v.source_amount??0))>0.005))segs.push(k)});
@@ -180,7 +185,8 @@ function csvCell(value){
 function downloadCsv(rows){
  const names={escalate:'needs-you',fixed:'fixed',benign:'left-alone',open:'waiting',all:'all'};
  const withRunbooks=inc.some(r=>'runbooks' in r);
- const lines=['partition,problems,decision,action,tier,residual'+(withRunbooks?',runbook':'')];
+ const withDetails=inc.some(emptyAmounts);
+ const lines=['partition,problems,decision,action,tier,residual'+(withRunbooks?',runbook':'')+(withDetails?',details':'')];
  for(const r of rows){
   const c=r.chosen||{};
   const fields=[r.table_level?'(whole table)':r.partition,(r.detectors||[]).join('; '),
@@ -189,6 +195,7 @@ function downloadCsv(rows){
    const hit=r.runbooks?.[0];
    fields.push(hit?[hit.file,hit.heading&&`"${hit.heading}"`,hit.page&&`page ${hit.page}`].filter(Boolean).join(', '):'');
   }
+  if(withDetails)fields.push(emptyAmounts(r));
   lines.push(fields.map(csvCell).join(','));
  }
  const blob=new Blob([lines.join('\r\n')+'\r\n'],{type:'text/csv;charset=utf-8'});
@@ -204,7 +211,7 @@ function list(){const ul=document.getElementById('list');const q=(document.getEl
  download.disabled=!rows.length;
  download.onclick=()=>downloadCsv(rows);
  ul.innerHTML=rows.length?rows.map(r=>`<li><button class="item" data-i="${r.i}" aria-current="${r.i===sel}"><span class="mark ${r.k}"></span>
-  <span><span class="d">${fmtDate(r.partition)}</span><span class="a">${(r.detectors||['schema_contract']).map(a=>ALERT[a]||a).slice(0,2).join(', ')}</span></span>
+  <span><span class="d">${fmtDate(r.partition)}</span><span class="a">${(r.detectors||['schema_contract']).map(a=>alertName(r,a)).slice(0,2).join(', ')}</span></span>
   <span class="state">${r.state||''}</span></button></li>`).join(''):`<li class="empty">${q?'No incidents match.':(tab==='escalate'?'Nothing needs you. The patrol handled every incident on its own or found nothing wrong.':'No incidents here.')}</li>`;
  ul.querySelectorAll('.item').forEach(b=>b.onclick=e=>{
   select(+b.dataset.i);
@@ -227,7 +234,7 @@ function why(r){const c=r.chosen;const ctx=r.context||{};
  return`The best-supported fix, "${fixName(c.fix).toLowerCase()}", still differs from the source by ${pct(c.residual)}, above the certified threshold of ${pct(lam)}.`}
 
 function detail(){const r=inc.find(x=>x.i===sel);const el=document.getElementById('detail');if(!r){el.innerHTML='<p class="empty">Select an incident.</p>';return}
- const ctx=r.context||{};const alerts=(r.detectors||['schema_contract']).map(a=>`<span class="chip">${ALERT[a]||a}</span>`).join('');
+ const ctx=r.context||{};const alerts=(r.detectors||['schema_contract']).map(a=>`<span class="chip">${alertName(r,a)}</span>`).join('');
  const facts=r.table_level?'':`<div class="facts"><div><span>Rows in warehouse</span>${(ctx.rows??'').toLocaleString()}</div>
   <div><span>Rows at source</span>${(ctx.source_rows??'n/a').toLocaleString()}</div><div><span>Usual for this weekday</span>${(ctx.typical_rows_for_weekday??'').toLocaleString()}</div>
   <div><span>Reload possible</span>${ctx.reload_from_source_available?'Yes':'No, outside retention'}</div></div>`;

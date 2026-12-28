@@ -10,6 +10,8 @@
 
 - **The summaries now say how much is still open on days left alone.** A day up to 1.35% short of its control totals is "checked and left alone", and nothing named what was missing. The terminal and Markdown summaries now add a line such as "1 day left alone is 10 rows and 1,000.00 short of the source", with short and over kept apart, and `--json` lists the days under `left_alone_gaps`. An amount that is not known is reported as unknown. No decision changes. See [Days left alone that differ from the source](docs/reference.md#days-left-alone-that-differ-from-the-source).
 
+- **The report now says when a day has rows without an amount** (#311). Such a day was listed only as `reconcile_gap`, so you had to open the rows to find out why. The dashboard, `incidents.csv` (in a last column `details`, only when there is something to say), the Markdown summary and the JUnit report now add, for example, "4 of 16 rows have no amount", and `audit.jsonl` holds the count as `rows_without_amount`. Rows without an amount that share a customer, day and segment are no longer reported as `duplicate_rows` of each other, unless the day has more rows than the source. No decision changes. A day that matches the source and was listed only for such rows is no longer listed. See [Days with empty amounts](docs/reference.md#days-with-empty-amounts).
+
 ## 0.10.0 (2026-12-26)
 
 Two fixes to what the patrol reports and writes, plus new sources and outputs from outside contributors.

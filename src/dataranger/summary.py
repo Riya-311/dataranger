@@ -14,6 +14,16 @@ def _xml_text(value) -> str:
     return _INVALID_XML.sub("", "" if value is None else str(value))
 
 
+def empty_amounts(r: dict) -> str | None:
+    """"4 of 16 rows have no amount", for an incident that misses its control totals and has such rows; else None.
+
+    The dashboard says the same in its own script (`emptyAmounts` in report.py)."""
+    ctx = r.get("context") or {}
+    n = next((a["rows_without_amount"] for a in ctx.get("alerts") or [] if a.get("rows_without_amount")), 0)
+    rows = ctx.get("rows")
+    return f"{n:,} of {rows:,} row{'s' if rows != 1 else ''} {'have' if n != 1 else 'has'} no amount" if n else None
+
+
 def left_alone_lines(res) -> list[str]:
     """How far the days that were left alone still are from the source, in words; nothing when they all match.
 
@@ -67,6 +77,9 @@ def junit(res, table: str) -> str:
         })
         chosen = r.get("chosen") or {}
         details = [f"partition: {partition}", f"problems: {problems}", f"decision: {r['decision']}"]
+        cause = empty_amounts(r)
+        if cause:
+            details.insert(2, cause)
         if chosen.get("fix"):
             details.append(f"best supported fix: {chosen['fix']}")
         if r.get("held_for"):
@@ -75,7 +88,7 @@ def junit(res, table: str) -> str:
             details.append(f"held for a person by the playbook: {r['restricted_by']['rule']}")
         if r["decision"] == "escalate":
             failure = ET.SubElement(case, "failure", {
-                "message": _xml_text(f"needs a person: {problems}"),
+                "message": _xml_text(f"needs a person: {problems}" + (f" ({cause})" if cause else "")),
                 "type": "escalate",
             })
             failure.text = _xml_text("\n".join(details))
@@ -119,6 +132,9 @@ def markdown(res, table: str, report: str | None = None, limit: int = 20) -> str
                 continue
             chosen = r.get("chosen") or {}
             problems = ", ".join(r.get("detectors") or []) or "unknown"
+            cause = empty_amounts(r)
+            if cause:
+                problems = problems.replace("reconcile_gap", f"reconcile_gap ({cause})")
             lines.append(f"| {r.get('partition')} | {problems} | {chosen.get('fix') or 'none proven'} |" + runbook(r))
         if len(escalated) > limit:
             lines.append(f"| ... | {len(escalated) - limit} more in the report | |" + (" |" if with_runbooks else ""))
