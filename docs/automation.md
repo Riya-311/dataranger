@@ -10,7 +10,7 @@ DataRanger reads from Snowflake, dbt models, DuckDB and files, and runs from the
 
 A scheduled patrol can run with `--quiet`: it prints nothing to stdout when no incident needs a person, and prints the usual summary when one escalates, so a nightly log stays empty unless the job needs a look. Notes and errors still go to stderr, the exit code does not change, and `--quiet` cannot be combined with `--json`. See the [exit codes and report files reference](reference.md) for how to handle exit codes and `--json` output in CI.
 
-To run it on a schedule, see the [GitHub Actions example](https://github.com/akshaysharma1088/dataranger/blob/main/examples/scheduled/README.md), the [Airflow DAG example](https://github.com/akshaysharma1088/dataranger/blob/main/examples/airflow/README.md), the [Prefect flow example](https://github.com/akshaysharma1088/dataranger/blob/main/examples/prefect/README.md), the [Dagster asset example](https://github.com/akshaysharma1088/dataranger/blob/main/examples/dagster/README.md) and the [Kestra flow example](https://github.com/akshaysharma1088/dataranger/blob/main/examples/kestra/README.md).
+To run it on a schedule, see the [GitHub Actions example](https://github.com/akshaysharma1088/dataranger/blob/main/examples/scheduled/README.md), the [Airflow DAG example](https://github.com/akshaysharma1088/dataranger/blob/main/examples/airflow/README.md), the [Prefect flow example](https://github.com/akshaysharma1088/dataranger/blob/main/examples/prefect/README.md), the [Dagster asset example](https://github.com/akshaysharma1088/dataranger/blob/main/examples/dagster/README.md) , the [Kestra flow example](https://github.com/akshaysharma1088/dataranger/blob/main/examples/kestra/README.md) and the [Argo CronWorkflow example](https://github.com/akshaysharma1088/dataranger/blob/main/examples/argo/README.md).
 
 ## JUnit XML report
 
@@ -69,6 +69,10 @@ Use the [daily patrol asset example](https://github.com/akshaysharma1088/dataran
 ## Kestra
 
 See the [Kestra flow example](https://github.com/akshaysharma1088/dataranger/blob/main/examples/kestra/README.md) and its [flow.yaml](https://github.com/akshaysharma1088/dataranger/blob/main/examples/kestra/flow.yaml) for a daily scheduled patrol running `dataranger==0.10.0` in Docker with `--json --fail-on-escalate`. Exit code `2` fails the Kestra run when human review is needed.
+
+## Argo Workflows
+
+See the [Argo CronWorkflow example](https://github.com/akshaysharma1088/dataranger/blob/main/examples/argo/README.md) and its [cronworkflow.yaml](https://github.com/akshaysharma1088/dataranger/blob/main/examples/argo/cronworkflow.yaml) for a daily scheduled patrol running `dataranger==0.9.10` on Kubernetes with `--json --fail-on-escalate`. Exit code `2` fails the workflow run when human review is needed.
 
 ## Webhook notifications
 
