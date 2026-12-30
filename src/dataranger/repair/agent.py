@@ -9,6 +9,7 @@ model. An LLM proposer plugs in at `propose` and is compared against this one.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, timedelta
 from itertools import combinations
 
@@ -18,7 +19,8 @@ import pandas as pd
 from ..bench.detect import Finding, detect
 from ..bench.inject import Case
 from . import fixes as F
-from .verify import matches_to_the_cent, matches_truth, residual, table_fingerprint
+from .gate import select
+from .verify import _rows_of, matches_to_the_cent, matches_truth, residual, table_fingerprint
 
 # What a rules-based auto-fixer does for each alert, with no checks.
 DEFAULT_FIX = {"duplicate_keys": "dedupe", "duplicate_rows": "dedupe_business", "missing_partition": "reload", "orphan_keys": "quarantine",
@@ -156,8 +158,52 @@ def _count(n) -> int | None:
     return int(n) if np.isfinite(n) else None
 
 
-def context(part: pd.DataFrame, d, fs: list[Finding], manifest: pd.DataFrame, mon: "Monitors", reload_ok: bool) -> dict:
-    """What an operator (or an LLM) sees about one incident: the alerts and the numbers behind them."""
+def _reconcile_gap(part: pd.DataFrame, partition: str, gap: float) -> Finding:
+    """A day that does not match its control totals, with the number of its rows that have no amount, if any."""
+    empty = int(part["amount"].isna().sum())
+    return Finding("reconcile_gap", "transactions", partition, gap, {"rows_without_amount": empty} if empty else {})
+
+
+def _look_alikes(part: pd.DataFrame, manifest: pd.DataFrame, d) -> int:
+    """How many of a day's `duplicate_rows` only look like copies because they have no amount.
+
+    Rows of one customer, category and channel cannot be told apart without their amounts. They may still be rows
+    that were sent again: then the day has more rows than the source, in total or in a channel. So this is 0 unless
+    the control totals show that, true copies aside, there is no row too many. Totals by channel that do not name
+    the channel of a look-alike show nothing about it."""
+    copies = part.duplicated(subset=["customer_id", "amount", "category", "channel"])
+    empty = part["amount"].isna()
+    totals = manifest[manifest["txn_date"] == d]
+    if not (copies & empty).any() or totals.empty:
+        return 0
+    alike = part[copies & empty].reset_index(drop=True)
+    segments = [s for s in totals["channel"].astype(str) if s != "*"]
+    if segments and len(set().union(*(_rows_of(alike, s).index for s in segments))) < len(alike):
+        return 0
+    rest = part[empty | ~copies]
+    if all(len(_rows_of(rest, str(tot["channel"]))) <= tot["n"] for _, tot in totals.iterrows()):  # a blank n is no proof
+        return len(alike)
+    return 0
+
+
+def _without_look_alikes(fs: list[Finding], n: int) -> list[Finding]:
+    """The findings with `n` rows fewer counted as `duplicate_rows`, and without that finding when none is left."""
+    out = []
+    for f in fs:
+        if f.detector == "duplicate_rows":
+            left = f.evidence["extra_rows"] - n
+            if left <= 0:
+                continue
+            f = replace(f, score=float(left), evidence={"extra_rows": left})
+        out.append(f)
+    return out
+
+
+def context(part: pd.DataFrame, d, fs: list[Finding], manifest: pd.DataFrame, mon: "Monitors", reload_ok: bool,
+            look_alikes: int = 0) -> dict:
+    """What an operator (or an LLM) sees about one incident: the alerts and the numbers behind them.
+
+    `look_alikes` rows are not counted as duplicates; see `_look_alikes`."""
     m = manifest[manifest["txn_date"] == d].set_index("channel")
     usual = mon.vol.get(pd.Timestamp(d).isoweekday())  # None when the file has no history for this weekday
     ch = {}
@@ -172,7 +218,7 @@ def context(part: pd.DataFrame, d, fs: list[Finding], manifest: pd.DataFrame, mo
             "rows": int(len(part)), "typical_rows_for_weekday": int(round(float(np.exp(usual[0])))) if usual else None,
             "source_rows": _count(m.at["*", "n"]) if "*" in m.index else None,
             "duplicate_keys": int(part["txn_id"].duplicated().sum()),
-            "duplicate_business_rows": int(part.duplicated(subset=["customer_id", "amount", "category", "channel"]).sum()),
+            "duplicate_business_rows": int(part.duplicated(subset=["customer_id", "amount", "category", "channel"]).sum()) - look_alikes,
             "unknown_customers": int((~part["customer_id"].isin(mon.cust)).sum()),
             "alerts": [{"detector": f.detector, **{k: v for k, v in f.evidence.items()}} for f in fs],
             "channels": ch, "reload_from_source_available": reload_ok}
@@ -247,7 +293,7 @@ def run(case: Case, granularity: str = "channel", retention_days: int = 14, reco
             if still_open and _is_shortfall(part, case.manifest, d):
                 late_open[p] = gap
                 continue
-            by_part.setdefault(p, []).append(Finding("reconcile_gap", "transactions", p, gap, {}))
+            by_part.setdefault(p, []).append(_reconcile_gap(part, p, gap))
 
     for p, fs in sorted(by_part.items()):
         d = pd.Timestamp(p).date()
@@ -281,11 +327,25 @@ def run(case: Case, granularity: str = "channel", retention_days: int = 14, reco
                          "table_fingerprint": table_fingerprint(fixed) if inv else None})
             if inv and _flips(fx) and not matches_to_the_cent(fixed, case.manifest, d):
                 rows[-1].update(tier="escalate", inexact=True)  # close is not proof of a turned sign
+        # Rows that only look alike are taken out of the alerts, never out of the candidates above: those decide.
+        # Where a repair that may run on its own fits best, the alert stays: a playbook rule may hold it by that name.
+        best = select({"candidates": rows})
+        repair = best and best["action"] != "none" and best["tier"] == "auto"
+        look_alikes = _look_alikes(part, case.manifest, d) if reconcile and not repair else 0
+        kept = _without_look_alikes(fs, look_alikes) if look_alikes else fs
+        if not kept and p in late_open:  # the day is short of the source as well, so that is what to report
+            kept = [_reconcile_gap(part, p, late_open[p])]
+        only_look_alikes = not kept
+        if only_look_alikes:  # the alert stays on the record; `patrol` leaves the day out when it matches the source
+            look_alikes = 0
+        else:
+            fs = kept
         records.append({"partition": p, "kinds": issue_kinds.get(p, ["false_alarm"]), "table_level": False,
+                        **({"only_look_alikes": True} if only_look_alikes else {}),
                         "detectors": sorted({f.detector for f in fs}), "reload_ok": reload_ok,
                         "default": str(default) if default else None, "candidates": rows,
                         "llm": str(llm_fix) if llm_fix is not None else None,
-                        "context": context(part, d, fs, case.manifest, mon, reload_ok)})
+                        "context": context(part, d, fs, case.manifest, mon, reload_ok, look_alikes)})
     for p, gap in sorted(late_open.items()):
         if p in by_part:
             continue  # a real finding on this day already produced an ordinary incident

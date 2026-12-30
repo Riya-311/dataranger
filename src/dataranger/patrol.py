@@ -41,6 +41,9 @@ INTERNAL = ("txn_id", "customer_id", "txn_date", "channel", "category", "amount"
 ROW_ID = "__row_id"
 
 
+# A text column of the facts with such a name says which currency a row is in: currency, order_currency, ccy_code.
+_CURRENCY_NAME = re.compile(r"(currency|ccy)([ _]?code)?\Z", re.IGNORECASE)
+
 _WHOLE_NUMBER_TEXT = re.compile(r"(-?\d+)\.0\Z")
 
 
@@ -192,6 +195,7 @@ class PatrolResult:
     days: list = field(default_factory=list)
     lam: float = DEFAULT_LAMBDA
     rows: int = 0
+    left_alone_gaps: list[dict] = field(default_factory=list)  # see `_left_alone_gaps`
 
 
 def _days_never_loaded(man: pd.DataFrame, last_loaded: date, today: date) -> list[date]:
@@ -203,6 +207,44 @@ def _days_never_loaded(man: pd.DataFrame, last_loaded: date, today: date) -> lis
     whole_day = man[man["channel"] == "*"]
     has_rows = pd.to_numeric(whole_day["n"], errors="coerce") > 0
     return sorted({d for d in whole_day.loc[has_rows, "txn_date"].dropna() if last_loaded < d < today})
+
+
+def _several_currencies(facts: pd.DataFrame) -> bool:
+    """True when a currency column holds more than one value, a blank included. Known by its name only.
+
+    A nested value (an object or a list in JSON) cannot be told apart, so it counts as several."""
+    for name, values in facts.items():
+        if not _CURRENCY_NAME.search(str(name)) or pd.api.types.is_numeric_dtype(values):
+            continue
+        try:
+            if values.nunique(dropna=False) > 1:
+                return True
+        except TypeError:  # unhashable: a dict, a list or an array
+            return True
+    return False
+
+
+def _left_alone_gaps(recs: list[dict], t: pd.DataFrame, man: pd.DataFrame, facts: pd.DataFrame) -> list[dict]:
+    """What each day that was left alone still differs from its whole-day control total, in rows and amount.
+
+    Loaded minus source, so a negative figure is short of the source. Days that match are not listed. The amount is
+    None when it is not known: the control total is blank, or the table may add up several currencies. This only
+    reports: it runs after every decision is made and changes none."""
+    out = []
+    mixed = _several_currencies(facts)
+    for r in recs:
+        if r["decision"] != "no action needed":
+            continue
+        d = pd.Timestamp(r["partition"]).date()
+        part = t[t["txn_date"] == d]
+        tot = man[(man["txn_date"] == d) & (man["channel"] == "*")].iloc[0]
+        rows = len(part) - int(tot["n"])  # never blank here: a day with rows and no row count goes to a person
+        amount = None
+        if pd.notna(tot["amount"]):
+            amount = round(math.fsum(part["amount"].dropna()) - float(tot["amount"]), 2) + 0.0  # no -0.0
+        if rows or amount:
+            out.append({"partition": r["partition"], "rows": rows, "amount": None if mixed else amount})
+    return out
 
 
 def patrol(facts: pd.DataFrame, refs: pd.DataFrame, manifest: pd.DataFrame, mapping: Mapping,
@@ -303,9 +345,12 @@ def patrol(facts: pd.DataFrame, refs: pd.DataFrame, manifest: pd.DataFrame, mapp
                         r["row_trace"] = _trace(part, new)
                     fixed = pd.concat([fixed[fixed["txn_date"] != d], new], ignore_index=True)
         r["chosen"] = c
+    # A day that matches the source and was flagged only for rows that look alike without an amount is no incident.
+    recs = [r for r in recs if not (r.pop("only_look_alikes", False) and r["decision"] == "no action needed")]
     order = ["txn_date", "txn_id"] + ([ROW_ID] if ROW_ID in fixed.columns else [])
     return PatrolResult(recs, mapping.to_user(fixed.sort_values(order, ignore_index=True)),
-                        days=[d.isoformat() for d in days], lam=lam, rows=len(t))
+                        days=[d.isoformat() for d in days], lam=lam, rows=len(t),
+                        left_alone_gaps=_left_alone_gaps(recs, t, man, facts))
 
 
 def _finite_or_none(o):
@@ -363,6 +408,7 @@ def _restricted(restrictions, table, day, rec, before: pd.DataFrame, after: pd.D
 def write_outputs(res: PatrolResult, out: Path, title: str = "DataRanger patrol report", table: str = "transactions",
                   metadata_report=None) -> None:
     from .report import render
+    from .summary import empty_amounts
     out.mkdir(parents=True, exist_ok=True)
     if metadata_report is not None:
         pd.DataFrame(metadata_report.to_rows()).to_csv(out / "metadata.csv", index=False)
@@ -385,6 +431,10 @@ def write_outputs(res: PatrolResult, out: Path, title: str = "DataRanger patrol 
         for row, r in zip(rows, res.incidents):
             row["runbook"] = label(r["runbooks"][0]) if r.get("runbooks") else None
         columns.append("runbook")
+    if any(empty_amounts(r) for r in res.incidents):  # only when a day that misses its totals has empty amounts
+        for row, r in zip(rows, res.incidents):
+            row["details"] = empty_amounts(r)
+        columns.append("details")
     pd.DataFrame(rows, columns=columns).to_csv(out / "incidents.csv", index=False)
     if res.fixed_table is not None:
         res.fixed_table.to_csv(out / "fixed_version.csv", index=False)
